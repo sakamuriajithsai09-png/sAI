@@ -21,7 +21,7 @@ const cats = ["Preference", "Fact", "Instruction", "Other"];
 function MemoryPage() {
   const [mems, setMems] = useLocal<Memory[]>("jarvis.memory", []);
   const [text, setText] = useState("");
-  const [cat, setCat] = useState(cats[0]);
+  const [cat, setCat] = useState<string>("Preference");
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
 
