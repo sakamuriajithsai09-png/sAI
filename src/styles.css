@@ -34,6 +34,9 @@
   --color-neon: var(--neon);
   --color-cyan: var(--cyan);
   --color-navy: var(--navy);
+  --color-google-background: var(--google-background);
+  --color-google-foreground: var(--google-foreground);
+  --color-google-border: var(--google-border);
 }
 
 :root {
@@ -61,7 +64,13 @@
   --input: oklch(0.6 0.15 280 / 30%);
   --ring: oklch(0.82 0.15 215);
   --gradient-glow: linear-gradient(90deg, var(--neon), var(--primary), var(--cyan));
+  --google-background: #131314;
+  --google-foreground: #E3E3E3;
+  --google-border: #8E918F;
 }
+
+.google-auth { background: var(--google-background); color: var(--google-foreground); border: 1px solid var(--google-border); font-weight: 500; font-size: 14px; line-height: 20px; }
+.google-auth:hover { background: var(--google-background); }
 
 @layer base {
   * { border-color: var(--color-border); }

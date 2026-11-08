@@ -1,6 +1,11 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from '@tanstack/react-query';
+import { useAuth } from './AuthProvider';
+import { supabase } from '@/integrations/supabase/client';
+import { signOutSafely } from '@/lib/auth-actions';
+import { Button } from '@/components/ui/button';
 import { useState, type ReactNode } from "react";
-import { Bot, History, Brain, Settings, Plug, Workflow, Activity, Menu, X } from "lucide-react";
+import { Bot, History, Brain, Settings, Plug, Workflow, Activity, Menu, X, UserRound, LogOut } from "lucide-react";
 import { Particles } from "./Orb";
 
 const nav = [
@@ -15,6 +20,18 @@ const nav = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const { user, loading } = useAuth();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [signingOut, setSigningOut] = useState(false);
+  const [authError, setAuthError] = useState('');
+  async function logout() {
+    setSigningOut(true); setAuthError('');
+    try {
+      await signOutSafely({ cancelQueries: () => queryClient.cancelQueries(), clear: () => queryClient.clear(), signOut: () => supabase.auth.signOut(), navigate: () => navigate({ to: '/auth', replace: true }) });
+    } catch { setAuthError('Unable to sign out. Please try again.'); }
+    finally { setSigningOut(false); }
+  }
   return (
     <div className="min-h-screen flex flex-col">
       <Particles />
@@ -37,14 +54,19 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="flex items-center gap-2">
-          <span className="glow-border rounded-full px-3 py-1.5 font-display text-[10px] md:text-xs tracking-widest text-foreground flex items-center gap-2">
+          <span className="hidden xl:flex glow-border rounded-full px-3 py-1.5 font-display text-[10px] md:text-xs tracking-widest text-foreground items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-cyan animate-pulse" /> SYSTEM ONLINE
           </span>
-          <button className="lg:hidden p-2 text-cyan" onClick={() => setOpen(!open)} aria-label="Toggle menu">
+          {!loading && (user ? <>
+            <Button asChild variant="outline" size="sm"><Link to="/account"><UserRound /><span className="hidden sm:inline">Account</span></Link></Button>
+            <Button variant="ghost" size="icon" title="Sign out" aria-label="Sign out" disabled={signingOut} onClick={logout}><LogOut /></Button>
+          </> : <Button asChild variant="outline" size="sm"><Link to="/auth"><UserRound />Sign in</Link></Button>)}
+          <Button variant="ghost" size="icon" className="lg:hidden text-cyan" onClick={() => setOpen(!open)} aria-label="Toggle menu">
             {open ? <X /> : <Menu />}
-          </button>
+          </Button>
         </div>
       </header>
+      {authError && <p role="alert" className="px-4 text-sm text-destructive">{authError}</p>}
       {open && (
         <nav className="lg:hidden mx-4 glass rounded-2xl p-2 grid grid-cols-2 gap-1">
           {nav.map((n) => (

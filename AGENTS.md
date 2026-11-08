@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Application architecture
+- Keep assistant preview routes public; account-only pages live under the client-only `_authenticated` layout, because Cloud sessions are stored in the browser.
+- Own session updates in one root AuthProvider and use `getUser` for validation; sign-out cancels and clears queries before clearing the session and replacing navigation.
+- Store user-facing profile fields in owner-scoped `public.profiles`, created by an Auth lifecycle trigger; privileges never belong in editable profile fields.
