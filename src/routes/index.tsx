@@ -59,8 +59,8 @@ function Index() {
     if (sr.listening) setState("listening");
     else setState((s) => (s === "listening" ? "idle" : s));
   }, [sr.listening]);
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [msgs.length]);
-  useEffect(() => taRef.current?.focus(), []);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs.length]);
+  useEffect(() => { taRef.current?.focus(); }, []);
 
   const label = { idle: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", speaking: "SPEAKING", error: "CORE OFFLINE" }[state];
 
