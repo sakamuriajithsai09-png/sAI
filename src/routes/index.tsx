@@ -3,7 +3,17 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Send, Volume2, VolumeX, Trash2 } from "lucide-react";
 import { Shell } from "@/components/jarvis/Shell";
 import { Orb, type CoreState } from "@/components/jarvis/Orb";
-import { useLocal, uid, defaultSettings, type ChatMsg, type Settings } from "@/lib/jarvis-store";
+import {
+  useLocal,
+  uid,
+  defaultSettings,
+  type ChatMsg,
+  type Settings,
+} from "@/lib/jarvis-store";
+import {
+  createCloudConversation,
+  saveCloudMessage,
+} from "@/lib/jarvis-cloud";
 import { useSpeechRecognition, speak } from "@/lib/voice";
 import { cn } from "@/lib/utils";
 
@@ -28,17 +38,51 @@ function Index() {
   const [text, setText] = useState("");
   const [state, setState] = useState<CoreState>("idle");
   const [muted, setMuted] = useState(false);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const conversationRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
-  const send = (value: string) => {
+  const send = async (value: string) => {
     const t = value.trim();
     if (!t || state === "thinking") return;
+
     setText("");
-    setMsgs((m) => [...m, { id: uid(), role: "user", text: t, at: Date.now() }]);
+    const userMessage: ChatMsg = {
+      id: uid(),
+      role: "user",
+      text: t,
+      at: Date.now(),
+    };
+
+    setMsgs((m) => [...m, userMessage]);
     setState("thinking");
-    setTimeout(() => {
-      setMsgs((m) => [...m, { id: uid(), role: "assistant", text: OFFLINE, at: Date.now(), error: true }]);
+
+    try {
+      let activeId = conversationRef.current;
+
+      if (!activeId) {
+        const conversation = await createCloudConversation(t.slice(0, 80));
+        activeId = conversation.id;
+        conversationRef.current = activeId;
+        setConversationId(activeId);
+      }
+
+      await saveCloudMessage(activeId, "user", t);
+
+      await new Promise((resolve) => setTimeout(resolve, 900));
+
+      const assistantMessage: ChatMsg = {
+        id: uid(),
+        role: "assistant",
+        text: OFFLINE,
+        at: Date.now(),
+        error: true,
+      };
+
+      await saveCloudMessage(activeId, "assistant", OFFLINE);
+      setMsgs((m) => [...m, assistantMessage]);
+
       if (settings.voiceEnabled && !muted) {
         speak(OFFLINE, {
           voiceName: settings.voiceName,
@@ -50,35 +94,90 @@ function Index() {
         setState("error");
         setTimeout(() => setState("idle"), 1500);
       }
-    }, 900);
+    } catch (error) {
+      console.error("JARVIS cloud save failed:", error);
+
+      const errorMessage =
+        error instanceof Error ? error.message : "Cloud storage failed.";
+
+      setMsgs((m) => [
+        ...m,
+        {
+          id: uid(),
+          role: "assistant",
+          text: `Cloud storage error: ${errorMessage}`,
+          at: Date.now(),
+          error: true,
+        },
+      ]);
+
+      setState("error");
+      setTimeout(() => setState("idle"), 2500);
+    }
   };
 
-  const sr = useSpeechRecognition((t) => send(t));
+  const sr = useSpeechRecognition((t) => void send(t));
 
   useEffect(() => {
     if (sr.listening) setState("listening");
     else setState((s) => (s === "listening" ? "idle" : s));
   }, [sr.listening]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs.length]);
-  useEffect(() => { taRef.current?.focus(); }, []);
 
-  const label = { idle: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", speaking: "SPEAKING", error: "CORE OFFLINE" }[state];
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [msgs.length]);
+
+  useEffect(() => {
+    taRef.current?.focus();
+  }, []);
+
+  const label = {
+    idle: "STANDBY",
+    listening: "LISTENING",
+    thinking: "PROCESSING",
+    speaking: "SPEAKING",
+    error: "CORE OFFLINE",
+  }[state];
 
   return (
     <Shell>
       <div className="mx-auto w-full max-w-4xl flex-1 flex flex-col px-4 md:px-8 pb-4 gap-4">
         <section className="glow-border glass rounded-3xl flex flex-col items-center py-6 md:py-10">
-          <div className="hidden md:block"><Orb state={state} level={sr.level} size={300} /></div>
-          <div className="md:hidden"><Orb state={state} level={sr.level} size={190} /></div>
-          <h1 className="mt-4 font-display text-3xl md:text-5xl font-black tracking-[0.25em] text-gradient">JARVIS CORE</h1>
-          <p className="mt-2 font-display text-[10px] md:text-xs tracking-[0.4em] text-muted-foreground">ALL SYSTEMS OPERATIONAL</p>
+          <div className="hidden md:block">
+            <Orb state={state} level={sr.level} size={300} />
+          </div>
+          <div className="md:hidden">
+            <Orb state={state} level={sr.level} size={190} />
+          </div>
+          <h1 className="mt-4 font-display text-3xl md:text-5xl font-black tracking-[0.25em] text-gradient">
+            JARVIS CORE
+          </h1>
+          <p className="mt-2 font-display text-[10px] md:text-xs tracking-[0.4em] text-muted-foreground">
+            ALL SYSTEMS OPERATIONAL
+          </p>
           <div className="mt-4 flex gap-3 text-[10px] md:text-xs font-display tracking-widest">
-            <span className={cn("flex items-center gap-2 rounded-full border px-3 py-1", sr.listening ? "border-cyan text-cyan" : "text-muted-foreground")}>
-              <span className={cn("h-1.5 w-1.5 rounded-full", sr.listening ? "bg-cyan animate-pulse" : "bg-muted-foreground")} />
+            <span className={cn(
+              "flex items-center gap-2 rounded-full border px-3 py-1",
+              sr.listening ? "border-cyan text-cyan" : "text-muted-foreground"
+            )}>
+              <span className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                sr.listening ? "bg-cyan animate-pulse" : "bg-muted-foreground"
+              )} />
               {label}
             </span>
-            <span className={cn("flex items-center gap-2 rounded-full border px-3 py-1", settings.voiceEnabled && !muted ? "border-neon/60 text-neon" : "text-muted-foreground")}>
-              <span className={cn("h-1.5 w-1.5 rounded-full", settings.voiceEnabled && !muted ? "bg-neon animate-pulse" : "bg-muted-foreground")} />
+            <span className={cn(
+              "flex items-center gap-2 rounded-full border px-3 py-1",
+              settings.voiceEnabled && !muted
+                ? "border-neon/60 text-neon"
+                : "text-muted-foreground"
+            )}>
+              <span className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                settings.voiceEnabled && !muted
+                  ? "bg-neon animate-pulse"
+                  : "bg-muted-foreground"
+              )} />
               {settings.voiceEnabled && !muted ? "VOICE ACTIVE" : "VOICE MUTED"}
             </span>
           </div>
@@ -87,31 +186,54 @@ function Index() {
         {msgs.length > 0 && (
           <section className="glass rounded-2xl p-4 max-h-72 overflow-y-auto space-y-3">
             <div className="flex justify-between items-center">
-              <span className="text-xs uppercase tracking-widest text-muted-foreground">Session</span>
-              <button onClick={() => setMsgs([])} className="text-muted-foreground hover:text-cyan" aria-label="Clear conversation">
+              <span className="text-xs uppercase tracking-widest text-muted-foreground">
+                Session
+              </span>
+              <button
+                onClick={() => {
+                  setMsgs([]);
+                  conversationRef.current = null;
+                  setConversationId(null);
+                }}
+                className="text-muted-foreground hover:text-cyan"
+                aria-label="Clear conversation"
+              >
                 <Trash2 className="h-4 w-4" />
               </button>
             </div>
             {msgs.map((m) => (
-              <div key={m.id} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
-                <div
-                  className={cn(
-                    "max-w-[85%] text-sm whitespace-pre-wrap",
-                    m.role === "user" ? "rounded-2xl rounded-br-sm bg-primary text-primary-foreground px-4 py-2" : "text-foreground",
-                    m.error && "border-l-2 border-destructive pl-3 text-muted-foreground",
-                  )}
-                >
+              <div
+                key={m.id}
+                className={cn(
+                  "flex",
+                  m.role === "user" ? "justify-end" : "justify-start"
+                )}
+              >
+                <div className={cn(
+                  "max-w-[85%] text-sm whitespace-pre-wrap",
+                  m.role === "user"
+                    ? "rounded-2xl rounded-br-sm bg-primary text-primary-foreground px-4 py-2"
+                    : "text-foreground",
+                  m.error && "border-l-2 border-destructive pl-3 text-muted-foreground"
+                )}>
                   {m.text}
                 </div>
               </div>
             ))}
-            {state === "thinking" && <div className="text-sm text-cyan animate-pulse">JARVIS is processing…</div>}
+            {state === "thinking" && (
+              <div className="text-sm text-cyan animate-pulse">
+                JARVIS is processing…
+              </div>
+            )}
             <div ref={endRef} />
           </section>
         )}
 
         <form
-          onSubmit={(e) => { e.preventDefault(); send(text); }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send(text);
+          }}
           className="glow-border glass rounded-2xl p-3 flex items-end gap-2 mt-auto"
         >
           <textarea
@@ -119,11 +241,21 @@ function Index() {
             rows={1}
             value={sr.listening ? sr.interim || text : text}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send(text);
+              }
+            }}
             placeholder={sr.listening ? "Listening…" : "Ask JARVIS anything…"}
             className="flex-1 resize-none bg-transparent px-2 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none max-h-40"
           />
-          <button type="button" onClick={() => setMuted(!muted)} className="p-2.5 rounded-xl text-muted-foreground hover:text-cyan" aria-label={muted ? "Unmute voice" : "Mute voice"}>
+          <button
+            type="button"
+            onClick={() => setMuted(!muted)}
+            className="p-2.5 rounded-xl text-muted-foreground hover:text-cyan"
+            aria-label={muted ? "Unmute voice" : "Mute voice"}
+          >
             {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
           </button>
           <button
@@ -131,22 +263,35 @@ function Index() {
             onClick={() => (sr.listening ? sr.stop() : sr.start())}
             disabled={!sr.supported}
             title={sr.supported ? "Voice input" : "Voice input not supported in this browser"}
-            className={cn("p-2.5 rounded-xl border transition-all disabled:opacity-30", sr.listening ? "border-cyan text-cyan shadow-[0_0_16px_var(--cyan)]" : "text-muted-foreground hover:text-cyan")}
+            className={cn(
+              "p-2.5 rounded-xl border transition-all disabled:opacity-30",
+              sr.listening
+                ? "border-cyan text-cyan shadow-[0_0_16px_var(--cyan)]"
+                : "text-muted-foreground hover:text-cyan"
+            )}
             aria-label={sr.listening ? "Stop listening" : "Start listening"}
           >
             {sr.listening ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
           </button>
-          <button type="submit" disabled={!text.trim() || state === "thinking"} className="p-2.5 rounded-xl bg-primary text-primary-foreground disabled:opacity-40" aria-label="Send">
+          <button
+            type="submit"
+            disabled={!text.trim() || state === "thinking"}
+            className="p-2.5 rounded-xl bg-primary text-primary-foreground disabled:opacity-40"
+            aria-label="Send"
+          >
             <Send className="h-5 w-5" />
           </button>
         </form>
+
         {(sr.error || !sr.supported) && (
           <p className="text-xs text-muted-foreground text-center">
             {sr.error ?? "Voice input isn't available in this browser — type instead, or use Chrome/Edge."}
           </p>
         )}
+
         <p className="text-[11px] text-muted-foreground/70 text-center">
-          Preview mode: AI replies are offline until Phase 3. <Link to="/status" className="text-cyan">System status</Link>
+          Preview mode: AI replies are offline until Phase 3.{" "}
+          <Link to="/status" className="text-cyan">System status</Link>
         </p>
       </div>
     </Shell>
