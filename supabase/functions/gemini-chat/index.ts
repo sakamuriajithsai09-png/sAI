@@ -228,6 +228,11 @@ Deno.serve(async (req: Request) => {
       result.status !== "completed" ||
       typeof result.id !== "string"
     ) {
+      console.error(
+        "Gemini unexpected response shape:",
+        result.status,
+        Object.keys(result ?? {}),
+      );
       return respond({ error: "Gemini response was incomplete." }, 502);
     }
 
