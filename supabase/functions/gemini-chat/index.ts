@@ -258,7 +258,7 @@ Deno.serve(async (req: Request) => {
 
     return respond({
       reply,
-      interactionId: result.id,
+      interactionId: typeof result.id === "string" ? result.id : null,
     });
   } catch {
     return respond(
