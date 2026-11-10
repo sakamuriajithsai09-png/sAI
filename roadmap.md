@@ -5,11 +5,11 @@
 - [ ] Reflect sessions in navigation and verify the flow.
 
 # Gemini integration deployment (from uploaded brief)
-- [x] Deploy existing gemini-chat Edge Function (one diagnostic log line added).
+- [x] Deploy existing gemini-chat Edge Function (model + retry + validation fixes).
 - [x] Verify secrets: GEMINI_API_KEY present; SUPABASE_URL/ANON_KEY auto-provided.
-- [x] Verify Gemini endpoint/model/request contract — valid; key accepted by Google.
-- [x] Verify frontend integration live (invoke, error handling, UI/voice intact).
-- [x] Security check: 401 without session, ownership scoping, RLS owner policies, key server-only.
-- [~] End-to-end tests: B (user-message persistence) and E (error handling) verified; A, C blocked by Google 503 on gemini-3.8-flash; D needs a second account.
-- [ ] Resolve gemini-3.8-flash 503 (awaiting user choice: retry / backoff / model switch).
-- [ ] Final completion report distinguishing verified / untested / manual action.
+- [x] Verify Gemini endpoint/model/request contract — live 200 with real reply.
+- [x] Verify frontend integration live (invoke, display, error handling, UI intact).
+- [x] Security check: 401 without session, 404 on foreign conversation, RLS owner policies, key server-only.
+- [x] End-to-end tests A, B, C, E verified live; D (two-account isolation) verified by policy/code, live test pending second account.
+- [x] Resolved 503s: gemini-3.8/3.7-flash capacity → gemini-3.6-flash + bounded retry; store:false id-omission fix.
+- [x] Final completion report delivered.
