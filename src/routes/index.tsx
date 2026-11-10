@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Send, Volume2, VolumeX, Trash2 } from "lucide-react";
 import { Shell } from "@/components/jarvis/Shell";
 import { Orb, type CoreState } from "@/components/jarvis/Orb";
+import { useAuth } from "@/components/jarvis/AuthProvider";
 import {
   useLocal,
   uid,
@@ -12,6 +13,8 @@ import {
 } from "@/lib/jarvis-store";
 import {
   createCloudConversation,
+  getCloudConversations,
+  getCloudConversationMessages,
   saveCloudMessage,
 } from "@/lib/jarvis-cloud";
 import { supabase } from "@/integrations/supabase/client";
@@ -30,22 +33,250 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
+const ACTIVE_CONVERSATION_KEY = "jarvis.activeConversationId";
+
+async function verifyConversationOwnership(
+  conversationId: string,
+  expectedUserId: string,
+) {
+  const { data, error } = await supabase.auth.getUser();
+  if (error || data.user?.id !== expectedUserId) {
+    throw new Error("The signed-in account changed. Please try again.");
+  }
+
+  const conversations = await getCloudConversations();
+  if (!conversations.some((conversation) => conversation.id === conversationId)) {
+    throw new Error("This conversation is not available for the signed-in account.");
+  }
+
+  const { data: currentData, error: currentError } = await supabase.auth.getUser();
+  if (currentError || currentData.user?.id !== expectedUserId) {
+    throw new Error("The signed-in account changed. Please try again.");
+  }
+}
+
 function Index() {
-  const [msgs, setMsgs] = useLocal<ChatMsg[]>("jarvis.chat", []);
+  const { user, loading: authLoading } = useAuth();
+  const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [settings] = useLocal<Settings>("jarvis.settings", defaultSettings);
   const [text, setText] = useState("");
   const [state, setState] = useState<CoreState>("idle");
   const [muted, setMuted] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(true);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [authRevision, setAuthRevision] = useState(1);
+  const [verifiedAuth, setVerifiedAuth] = useState<{
+    revision: number;
+    userId: string | null;
+    error: boolean;
+  } | null>(null);
   const conversationRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const authRevisionRef = useRef(authRevision);
+  const userIdRef = useRef(user?.id ?? null);
+  const requestIdRef = useRef(0);
+  authRevisionRef.current = authRevision;
+  userIdRef.current = user?.id ?? null;
+
+  const sessionVerified =
+    !authLoading &&
+    verifiedAuth?.revision === authRevision &&
+    !verifiedAuth.error &&
+    verifiedAuth.userId === (user?.id ?? null);
+
+  useEffect(() => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (
+        event !== "SIGNED_IN" &&
+        event !== "SIGNED_OUT" &&
+        event !== "USER_UPDATED"
+      ) {
+        return;
+      }
+
+      authRevisionRef.current += 1;
+      requestIdRef.current += 1;
+      setVerifiedAuth(null);
+      setMsgs([]);
+      conversationRef.current = null;
+      setConversationId(null);
+      setState("idle");
+      setRestoreError(null);
+      setRestoring(true);
+      setAuthRevision(authRevisionRef.current);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (authRevision === 0) return;
+
+    let active = true;
+    void supabase.auth
+      .getUser()
+      .then(({ data, error }) => {
+        if (!active) return;
+        setVerifiedAuth({
+          revision: authRevision,
+          userId: error ? null : data.user?.id ?? null,
+          error: !!error,
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setVerifiedAuth({
+          revision: authRevision,
+          userId: null,
+          error: true,
+        });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authRevision]);
+
+  useEffect(() => {
+    let active = true;
+
+    conversationRef.current = null;
+    setConversationId(null);
+    setMsgs([]);
+    setRestoreError(null);
+    setRestoring(true);
+
+    if (authLoading) {
+      return () => {
+        active = false;
+      };
+    }
+
+    if (authRevision > 0 && verifiedAuth?.revision !== authRevision) {
+      return () => {
+        active = false;
+      };
+    }
+
+    if (authRevision > 0 && verifiedAuth?.error) {
+      setRestoreError("Unable to verify your sign-in. Please try again.");
+      setRestoring(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    if (
+      authRevision > 0 &&
+      verifiedAuth?.userId !== (user?.id ?? null)
+    ) {
+      return () => {
+        active = false;
+      };
+    }
+
+    if (!user) {
+      setRestoreError("Sign in to restore or start a conversation.");
+      setRestoring(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    const restoringUserId = user.id;
+    const restoringAuthRevision = authRevision;
+
+    void (async () => {
+      try {
+        const activeId = localStorage.getItem(
+          `${ACTIVE_CONVERSATION_KEY}:${restoringUserId}`,
+        );
+        if (!activeId) return;
+
+        if (
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            activeId,
+          )
+        ) {
+          throw new Error("Invalid active conversation ID.");
+        }
+
+        const messages = await getCloudConversationMessages(activeId);
+        if (
+          !active ||
+          userIdRef.current !== restoringUserId ||
+          authRevisionRef.current !== restoringAuthRevision
+        ) {
+          return;
+        }
+
+        conversationRef.current = activeId;
+        setConversationId(activeId);
+        setMsgs(
+          messages.map((message) => ({
+            id: message.id,
+            role:
+              message.role === "user"
+                ? "user"
+                : message.role === "system"
+                  ? "system"
+                  : "assistant",
+            text: message.content,
+            at: Date.parse(message.created_at),
+          })),
+        );
+      } catch {
+        if (
+          active &&
+          userIdRef.current === restoringUserId &&
+          authRevisionRef.current === restoringAuthRevision
+        ) {
+          setRestoreError(
+            "Unable to restore the previous conversation. Clear the session to start a new one.",
+          );
+        }
+      } finally {
+        if (
+          active &&
+          userIdRef.current === restoringUserId &&
+          authRevisionRef.current === restoringAuthRevision
+        ) {
+          setRestoring(false);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [authLoading, authRevision, verifiedAuth, user]);
 
   const send = async (value: string) => {
     const t = value.trim();
-    if (!t || state === "thinking") return;
+    if (
+      !t ||
+      state === "thinking" ||
+      restoring ||
+      restoreError ||
+      !sessionVerified ||
+      !user
+    ) {
+      return;
+    }
+    const requestUserId = user.id;
+    const requestAuthRevision = authRevision;
+    const requestId = ++requestIdRef.current;
+    const isCurrentSession = () =>
+      requestIdRef.current === requestId &&
+      authRevisionRef.current === requestAuthRevision &&
+      userIdRef.current === requestUserId;
 
     setText("");
+    setRestoreError(null);
     const userMessage: ChatMsg = {
       id: uid(),
       role: "user",
@@ -61,18 +292,30 @@ function Index() {
 
       if (!activeId) {
         const conversation = await createCloudConversation(t.slice(0, 80));
+        if (!isCurrentSession()) return;
+        if (conversation.user_id !== requestUserId) {
+          throw new Error("The signed-in account changed. Please try again.");
+        }
         activeId = conversation.id;
+        localStorage.setItem(
+          `${ACTIVE_CONVERSATION_KEY}:${requestUserId}`,
+          activeId,
+        );
         conversationRef.current = activeId;
         setConversationId(activeId);
       }
 
+      await verifyConversationOwnership(activeId, requestUserId);
+      if (!isCurrentSession()) return;
       await saveCloudMessage(activeId, "user", t);
+      if (!isCurrentSession()) return;
 
       const { data, error } = await supabase.functions.invoke<{
         reply?: unknown;
       }>("gemini-chat", {
         body: { conversationId: activeId, message: t },
       });
+      if (!isCurrentSession()) return;
 
       if (error) throw new Error(error.message || "Gemini request failed.");
 
@@ -82,7 +325,10 @@ function Index() {
       }
 
       const assistantReply = reply.trim();
+      await verifyConversationOwnership(activeId, requestUserId);
+      if (!isCurrentSession()) return;
       await saveCloudMessage(activeId, "assistant", assistantReply);
+      if (!isCurrentSession()) return;
       setMsgs((m) => [
         ...m,
         {
@@ -97,13 +343,18 @@ function Index() {
         speak(assistantReply, {
           voiceName: settings.voiceName,
           rate: settings.rate,
-          onStart: () => setState("speaking"),
-          onEnd: () => setState("idle"),
+          onStart: () => {
+            if (isCurrentSession()) setState("speaking");
+          },
+          onEnd: () => {
+            if (isCurrentSession()) setState("idle");
+          },
         });
       } else {
         setState("idle");
       }
     } catch (error) {
+      if (!isCurrentSession()) return;
       console.error("JARVIS chat request failed:", error);
 
       const errorMessage =
@@ -121,7 +372,9 @@ function Index() {
       ]);
 
       setState("error");
-      setTimeout(() => setState("idle"), 2500);
+      setTimeout(() => {
+        if (isCurrentSession()) setState("idle");
+      }, 2500);
     }
   };
 
@@ -192,7 +445,7 @@ function Index() {
           </div>
         </section>
 
-        {msgs.length > 0 && (
+        {(msgs.length > 0 || restoring || restoreError) && (
           <section className="glass rounded-2xl p-4 max-h-72 overflow-y-auto space-y-3">
             <div className="flex justify-between items-center">
               <span className="text-xs uppercase tracking-widest text-muted-foreground">
@@ -200,16 +453,38 @@ function Index() {
               </span>
               <button
                 onClick={() => {
-                  setMsgs([]);
-                  conversationRef.current = null;
-                  setConversationId(null);
+                  try {
+                    if (!user || !sessionVerified) return;
+                    localStorage.removeItem(
+                      `${ACTIVE_CONVERSATION_KEY}:${user.id}`,
+                    );
+                    setMsgs([]);
+                    conversationRef.current = null;
+                    setConversationId(null);
+                    setRestoreError(null);
+                  } catch {
+                    setRestoreError(
+                      "Unable to clear the conversation. Please try again.",
+                    );
+                  }
                 }}
+                disabled={
+                  restoring || state === "thinking" || !sessionVerified || !user
+                }
                 className="text-muted-foreground hover:text-cyan"
                 aria-label="Clear conversation"
               >
                 <Trash2 className="h-4 w-4" />
               </button>
             </div>
+            {restoring && (
+              <div className="text-sm text-muted-foreground">
+                Restoring conversation...
+              </div>
+            )}
+            {restoreError && (
+              <div className="text-sm text-destructive">{restoreError}</div>
+            )}
             {msgs.map((m) => (
               <div
                 key={m.id}
@@ -270,7 +545,13 @@ function Index() {
           <button
             type="button"
             onClick={() => (sr.listening ? sr.stop() : sr.start())}
-            disabled={!sr.supported}
+            disabled={
+              !sr.supported ||
+              restoring ||
+              !!restoreError ||
+              !sessionVerified ||
+              !user
+            }
             title={sr.supported ? "Voice input" : "Voice input not supported in this browser"}
             className={cn(
               "p-2.5 rounded-xl border transition-all disabled:opacity-30",
@@ -284,7 +565,14 @@ function Index() {
           </button>
           <button
             type="submit"
-            disabled={!text.trim() || state === "thinking"}
+            disabled={
+              !text.trim() ||
+              state === "thinking" ||
+              restoring ||
+              !!restoreError ||
+              !sessionVerified ||
+              !user
+            }
             className="p-2.5 rounded-xl bg-primary text-primary-foreground disabled:opacity-40"
             aria-label="Send"
           >
