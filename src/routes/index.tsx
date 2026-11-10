@@ -34,6 +34,9 @@ export const Route = createFileRoute("/")({
 });
 
 const ACTIVE_CONVERSATION_KEY = "jarvis.activeConversationId";
+const ASSISTANT_FAILURE_MARKER_PREFIX = "[[JARVIS_ASSISTANT_FAILURE:v1]]";
+const ASSISTANT_FAILURE_MESSAGE =
+  "JARVIS couldn't complete this response. Please try again.";
 
 async function verifyConversationOwnership(
   conversationId: string,
@@ -77,6 +80,7 @@ function Index() {
   const authRevisionRef = useRef(authRevision);
   const userIdRef = useRef(user?.id ?? null);
   const requestIdRef = useRef(0);
+  const inFlightRequestRef = useRef<symbol | null>(null);
   authRevisionRef.current = authRevision;
   userIdRef.current = user?.id ?? null;
 
@@ -100,6 +104,7 @@ function Index() {
 
       authRevisionRef.current += 1;
       requestIdRef.current += 1;
+      inFlightRequestRef.current = null;
       setVerifiedAuth(null);
       setMsgs([]);
       conversationRef.current = null;
@@ -217,17 +222,29 @@ function Index() {
         conversationRef.current = activeId;
         setConversationId(activeId);
         setMsgs(
-          messages.map((message) => ({
-            id: message.id,
-            role:
+          messages.map((message) => {
+            const role =
               message.role === "user"
                 ? "user"
                 : message.role === "system"
                   ? "system"
-                  : "assistant",
-            text: message.content,
-            at: Date.parse(message.created_at),
-          })),
+                  : "assistant";
+            const isFailureMarker =
+              message.role === "assistant" &&
+              message.content.startsWith(ASSISTANT_FAILURE_MARKER_PREFIX);
+
+            return {
+              id: message.id,
+              role,
+              text: isFailureMarker
+                ? message.content
+                    .slice(ASSISTANT_FAILURE_MARKER_PREFIX.length)
+                    .trim()
+                : message.content,
+              at: Date.parse(message.created_at),
+              ...(isFailureMarker ? { error: true } : {}),
+            };
+          }),
         );
       } catch {
         if (
@@ -259,6 +276,7 @@ function Index() {
     const t = value.trim();
     if (
       !t ||
+      inFlightRequestRef.current !== null ||
       state === "thinking" ||
       restoring ||
       restoreError ||
@@ -267,6 +285,8 @@ function Index() {
     ) {
       return;
     }
+    const guardToken = Symbol();
+    inFlightRequestRef.current = guardToken;
     const requestUserId = user.id;
     const requestAuthRevision = authRevision;
     const requestId = ++requestIdRef.current;
@@ -274,21 +294,22 @@ function Index() {
       requestIdRef.current === requestId &&
       authRevisionRef.current === requestAuthRevision &&
       userIdRef.current === requestUserId;
-
-    setText("");
-    setRestoreError(null);
-    const userMessage: ChatMsg = {
-      id: uid(),
-      role: "user",
-      text: t,
-      at: Date.now(),
-    };
-
-    setMsgs((m) => [...m, userMessage]);
-    setState("thinking");
+    let activeId = conversationRef.current;
+    let userMessageSaved = false;
+    let geminiRequestFailed = false;
 
     try {
-      let activeId = conversationRef.current;
+      setText("");
+      setRestoreError(null);
+      const userMessage: ChatMsg = {
+        id: uid(),
+        role: "user",
+        text: t,
+        at: Date.now(),
+      };
+
+      setMsgs((m) => [...m, userMessage]);
+      setState("thinking");
 
       if (!activeId) {
         const conversation = await createCloudConversation(t.slice(0, 80));
@@ -309,22 +330,31 @@ function Index() {
       if (!isCurrentSession()) return;
       await saveCloudMessage(activeId, "user", t);
       if (!isCurrentSession()) return;
+      userMessageSaved = true;
 
-      const { data, error } = await supabase.functions.invoke<{
-        reply?: unknown;
-      }>("gemini-chat", {
-        body: { conversationId: activeId, message: t },
-      });
-      if (!isCurrentSession()) return;
+      let assistantReply: string;
+      try {
+        const { data, error } = await supabase.functions.invoke<{
+          reply?: unknown;
+        }>("gemini-chat", {
+          body: { conversationId: activeId, message: t },
+        });
+        if (!isCurrentSession()) return;
 
-      if (error) throw new Error(error.message || "Gemini request failed.");
+        if (error) throw new Error(error.message || "Gemini request failed.");
 
-      const reply = data?.reply;
-      if (typeof reply !== "string" || !reply.trim()) {
-        throw new Error("Gemini returned no reply.");
+        const reply = data?.reply;
+        if (typeof reply !== "string" || !reply.trim()) {
+          throw new Error("Gemini returned no reply.");
+        }
+
+        assistantReply = reply.trim();
+      } catch (error) {
+        if (!isCurrentSession()) return;
+        geminiRequestFailed = true;
+        throw error;
       }
 
-      const assistantReply = reply.trim();
       await verifyConversationOwnership(activeId, requestUserId);
       if (!isCurrentSession()) return;
       await saveCloudMessage(activeId, "assistant", assistantReply);
@@ -357,6 +387,22 @@ function Index() {
       if (!isCurrentSession()) return;
       console.error("JARVIS chat request failed:", error);
 
+      if (geminiRequestFailed && userMessageSaved && activeId) {
+        try {
+          await verifyConversationOwnership(activeId, requestUserId);
+          if (!isCurrentSession()) return;
+          await saveCloudMessage(
+            activeId,
+            "assistant",
+            `${ASSISTANT_FAILURE_MARKER_PREFIX} ${ASSISTANT_FAILURE_MESSAGE}`,
+          );
+        } catch {
+          if (!isCurrentSession()) return;
+          console.error("Unable to save JARVIS failure marker.");
+        }
+      }
+
+      if (!isCurrentSession()) return;
       const errorMessage =
         error instanceof Error ? error.message : "Unable to process your request.";
 
@@ -375,6 +421,10 @@ function Index() {
       setTimeout(() => {
         if (isCurrentSession()) setState("idle");
       }, 2500);
+    } finally {
+      if (inFlightRequestRef.current === guardToken) {
+        inFlightRequestRef.current = null;
+      }
     }
   };
 
@@ -453,6 +503,7 @@ function Index() {
               </span>
               <button
                 onClick={() => {
+                  requestIdRef.current += 1;
                   try {
                     if (!user || !sessionVerified) return;
                     localStorage.removeItem(

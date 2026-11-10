@@ -9,6 +9,7 @@ const corsHeaders = {
 
 const MAX_HISTORY_STEPS = 40;
 const MAX_HISTORY_CHARS = 32_000;
+const ASSISTANT_FAILURE_MARKER_PREFIX = "[[JARVIS_ASSISTANT_FAILURE:v1]]";
 
 Deno.serve(async (req: Request) => {
   const respond = (body: unknown, status = 200) =>
@@ -121,6 +122,14 @@ Deno.serve(async (req: Request) => {
     const history: HistoryStep[] = [];
 
     for (const storedMessage of messages ?? []) {
+      if (
+        storedMessage.role === "assistant" &&
+        typeof storedMessage.content === "string" &&
+        storedMessage.content.startsWith(ASSISTANT_FAILURE_MARKER_PREFIX)
+      ) {
+        continue;
+      }
+
       if (
         (storedMessage.role !== "user" &&
           storedMessage.role !== "assistant") ||
