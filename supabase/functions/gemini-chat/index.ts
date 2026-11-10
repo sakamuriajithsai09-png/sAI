@@ -170,7 +170,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const requestBody: Record<string, unknown> = {
-      model: "gemini-3.7-flash",
+      model: "gemini-3.6-flash",
       input: requestHistory,
       store: false,
     };
