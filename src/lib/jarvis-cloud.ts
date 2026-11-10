@@ -11,6 +11,75 @@ async function getAuthenticatedUserId() {
   return data.user.id;
 }
 
+export async function getMemories() {
+  const userId = await getAuthenticatedUserId();
+
+  const { data, error } = await supabase
+    .from("user_memories")
+    .select("*")
+    .eq("user_id", userId)
+    .order("updated_at", { ascending: false });
+
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function addMemory(
+  memory_key: string,
+  memory_value: string,
+  category: string,
+) {
+  const userId = await getAuthenticatedUserId();
+
+  const { data, error } = await supabase
+    .from("user_memories")
+    .insert({
+      user_id: userId,
+      memory_key,
+      memory_value,
+      category,
+    })
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export async function updateMemory(
+  id: string,
+  fields: {
+    memory_key?: string;
+    memory_value?: string;
+    category?: string;
+  },
+) {
+  const userId = await getAuthenticatedUserId();
+
+  const { data, error } = await supabase
+    .from("user_memories")
+    .update({ ...fields, updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("user_id", userId)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteMemory(id: string) {
+  const userId = await getAuthenticatedUserId();
+
+  const { error } = await supabase
+    .from("user_memories")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", userId);
+
+  if (error) throw error;
+}
+
 export async function createCloudConversation(title: string) {
   const userId = await getAuthenticatedUserId();
   const now = new Date().toISOString();

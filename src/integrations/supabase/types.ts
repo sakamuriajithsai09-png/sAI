@@ -105,6 +105,7 @@ export type Database = {
       }
       user_memories: {
         Row: {
+          category: string
           created_at: string
           id: string
           memory_key: string
@@ -113,6 +114,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          category?: string
           created_at?: string
           id?: string
           memory_key: string
@@ -121,6 +123,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          category?: string
           created_at?: string
           id?: string
           memory_key?: string
