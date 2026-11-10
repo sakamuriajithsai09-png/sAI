@@ -42,9 +42,9 @@ function MemoryPage() {
       .then((data) => {
         if (active) setMems(data);
       })
-      .catch((err: unknown) => {
+      .catch(() => {
         if (active) {
-          setError(err instanceof Error ? err.message : "Could not load memories.");
+          setError("Unable to load memories. Please try again.");
         }
       })
       .finally(() => {
@@ -67,8 +67,8 @@ function MemoryPage() {
       const memory = await addMemory(crypto.randomUUID(), value, cat);
       setMems((all) => [memory, ...all]);
       setText("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save memory.");
+    } catch {
+      setError("Unable to save memory. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -83,8 +83,8 @@ function MemoryPage() {
       const memory = await updateMemory(id, { memory_value: draft });
       setMems((all) => all.map((item) => (item.id === id ? memory : item)));
       setEditing(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update memory.");
+    } catch {
+      setError("Unable to update memory. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -98,8 +98,8 @@ function MemoryPage() {
     try {
       await deleteMemory(id);
       setMems((all) => all.filter((item) => item.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete memory.");
+    } catch {
+      setError("Unable to delete memory. Please try again.");
     } finally {
       setBusy(false);
     }
