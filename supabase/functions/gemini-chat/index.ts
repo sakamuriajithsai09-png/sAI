@@ -188,6 +188,12 @@ Deno.serve(async (req: Request) => {
     );
 
     if (!geminiResponse.ok) {
+      const upstreamError = await geminiResponse.text().catch(() => "");
+      console.error(
+        "Gemini upstream error:",
+        geminiResponse.status,
+        upstreamError.slice(0, 500),
+      );
       return respond({ error: "Gemini request failed." }, 502);
     }
 
