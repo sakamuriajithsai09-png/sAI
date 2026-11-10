@@ -224,15 +224,14 @@ Deno.serve(async (req: Request) => {
 
     const result = await geminiResponse.json();
 
-    if (
-      result.status !== "completed" ||
-      typeof result.id !== "string"
-    ) {
+    // With store: false the interaction is not persisted, so the API omits
+    // the interaction id. A completed status plus an extractable text reply
+    // is sufficient validation here.
+    if (result.status !== "completed") {
       console.error(
         "Gemini unexpected response shape:",
         result.status,
         Object.keys(result ?? {}),
-        JSON.stringify(result).slice(0, 800),
       );
       return respond({ error: "Gemini response was incomplete." }, 502);
     }
