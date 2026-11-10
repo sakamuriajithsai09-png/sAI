@@ -14,6 +14,7 @@ import {
   createCloudConversation,
   saveCloudMessage,
 } from "@/lib/jarvis-cloud";
+import { supabase } from "@/integrations/supabase/client";
 import { useSpeechRecognition, speak } from "@/lib/voice";
 import { cn } from "@/lib/utils";
 
@@ -28,9 +29,6 @@ export const Route = createFileRoute("/")({
   }),
   component: Index,
 });
-
-const OFFLINE =
-  "My intelligence core isn't connected yet. Real AI responses arrive once the Gemini integration (Phase 3) is approved.";
 
 function Index() {
   const [msgs, setMsgs] = useLocal<ChatMsg[]>("jarvis.chat", []);
@@ -70,42 +68,53 @@ function Index() {
 
       await saveCloudMessage(activeId, "user", t);
 
-      await new Promise((resolve) => setTimeout(resolve, 900));
+      const { data, error } = await supabase.functions.invoke<{
+        reply?: unknown;
+      }>("gemini-chat", {
+        body: { conversationId: activeId, message: t },
+      });
 
-      const assistantMessage: ChatMsg = {
-        id: uid(),
-        role: "assistant",
-        text: OFFLINE,
-        at: Date.now(),
-        error: true,
-      };
+      if (error) throw new Error(error.message || "Gemini request failed.");
 
-      await saveCloudMessage(activeId, "assistant", OFFLINE);
-      setMsgs((m) => [...m, assistantMessage]);
+      const reply = data?.reply;
+      if (typeof reply !== "string" || !reply.trim()) {
+        throw new Error("Gemini returned no reply.");
+      }
+
+      const assistantReply = reply.trim();
+      await saveCloudMessage(activeId, "assistant", assistantReply);
+      setMsgs((m) => [
+        ...m,
+        {
+          id: uid(),
+          role: "assistant",
+          text: assistantReply,
+          at: Date.now(),
+        },
+      ]);
 
       if (settings.voiceEnabled && !muted) {
-        speak(OFFLINE, {
+        speak(assistantReply, {
           voiceName: settings.voiceName,
           rate: settings.rate,
           onStart: () => setState("speaking"),
           onEnd: () => setState("idle"),
         });
       } else {
-        setState("error");
-        setTimeout(() => setState("idle"), 1500);
+        setState("idle");
       }
     } catch (error) {
-      console.error("JARVIS cloud save failed:", error);
+      console.error("JARVIS chat request failed:", error);
 
       const errorMessage =
-        error instanceof Error ? error.message : "Cloud storage failed.";
+        error instanceof Error ? error.message : "Unable to process your request.";
 
       setMsgs((m) => [
         ...m,
         {
           id: uid(),
           role: "assistant",
-          text: `Cloud storage error: ${errorMessage}`,
+          text: `JARVIS error: ${errorMessage}`,
           at: Date.now(),
           error: true,
         },
@@ -290,7 +299,7 @@ function Index() {
         )}
 
         <p className="text-[11px] text-muted-foreground/70 text-center">
-          Preview mode: AI replies are offline until Phase 3.{" "}
+          AI responses powered by Gemini.{" "}
           <Link to="/status" className="text-cyan">System status</Link>
         </p>
       </div>

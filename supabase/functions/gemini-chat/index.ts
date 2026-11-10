@@ -1,0 +1,233 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const MAX_HISTORY_STEPS = 40;
+const MAX_HISTORY_CHARS = 32_000;
+
+Deno.serve(async (req: Request) => {
+  const respond = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "application/json",
+      },
+    });
+
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  if (req.method !== "POST") {
+    return respond({ error: "Method not allowed." }, 405);
+  }
+
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
+
+    if (!supabaseUrl || !supabaseAnonKey || !geminiApiKey) {
+      return respond(
+        { error: "Server configuration is incomplete." },
+        500,
+      );
+    }
+
+    const authHeader = req.headers.get("Authorization");
+
+    if (!authHeader?.startsWith("Bearer ")) {
+      return respond({ error: "Authentication required." }, 401);
+    }
+
+    const token = authHeader.slice(7);
+
+    const supabase = createClient(
+      supabaseUrl,
+      supabaseAnonKey,
+      {
+        global: {
+          headers: {
+            Authorization: authHeader,
+          },
+        },
+      },
+    );
+
+    const { data: authData, error: authError } =
+      await supabase.auth.getUser(token);
+
+    if (authError || !authData.user) {
+      return respond({ error: "Invalid or expired session." }, 401);
+    }
+
+    const userId = authData.user.id;
+
+    const body = await req.json();
+    const conversationId = body?.conversationId;
+    const message = body?.message;
+
+    if (
+      typeof conversationId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        conversationId,
+      ) ||
+      typeof message !== "string" ||
+      !message.trim() ||
+      message.length > 12000
+    ) {
+      return respond({ error: "Invalid chat request." }, 400);
+    }
+
+    // Verify that this conversation belongs to the authenticated user.
+    const { data: conversation, error: conversationError } =
+      await supabase
+        .from("conversations")
+        .select("id")
+        .eq("id", conversationId)
+        .eq("user_id", userId)
+        .maybeSingle();
+
+    if (conversationError) {
+      return respond({ error: "Unable to access conversation." }, 500);
+    }
+
+    if (!conversation) {
+      return respond({ error: "Conversation not found." }, 404);
+    }
+
+    const { data: messages, error: messagesError } = await supabase
+      .from("messages")
+      .select("role, content")
+      .eq("conversation_id", conversationId)
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true });
+
+    if (messagesError) {
+      return respond({ error: "Unable to access conversation history." }, 500);
+    }
+
+    type HistoryStep = {
+      type: "user_input" | "model_output";
+      content: [{ type: "text"; text: string }];
+    };
+
+    const history: HistoryStep[] = [];
+
+    for (const storedMessage of messages ?? []) {
+      if (
+        (storedMessage.role !== "user" &&
+          storedMessage.role !== "assistant") ||
+        typeof storedMessage.content !== "string" ||
+        !storedMessage.content.trim()
+      ) {
+        return respond({ error: "Conversation history is invalid." }, 500);
+      }
+
+      history.push({
+        type: storedMessage.role === "user" ? "user_input" : "model_output",
+        content: [{ type: "text", text: storedMessage.content }],
+      });
+    }
+
+    const currentMessage = message.trim();
+    let currentMessageIndex = -1;
+    for (let index = history.length - 1; index >= 0; index--) {
+      const step = history[index];
+      if (
+        step.type === "user_input" &&
+        step.content[0].text === currentMessage
+      ) {
+        currentMessageIndex = index;
+        break;
+      }
+    }
+
+    if (currentMessageIndex === -1) {
+      history.push({
+        type: "user_input",
+        content: [{ type: "text", text: currentMessage }],
+      });
+    } else if (currentMessageIndex !== history.length - 1) {
+      const [currentStep] = history.splice(currentMessageIndex, 1);
+      history.push(currentStep);
+    }
+
+    const requestHistory = history.slice(-MAX_HISTORY_STEPS);
+    let historyChars = requestHistory.reduce(
+      (total, step) => total + step.content[0].text.length,
+      0,
+    );
+
+    while (requestHistory.length > 1 && historyChars > MAX_HISTORY_CHARS) {
+      historyChars -= requestHistory.shift()!.content[0].text.length;
+    }
+
+    const requestBody: Record<string, unknown> = {
+      model: "gemini-3.8-flash",
+      input: requestHistory,
+      store: false,
+    };
+
+    const geminiResponse = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": geminiApiKey,
+        },
+        body: JSON.stringify(requestBody),
+      },
+    );
+
+    if (!geminiResponse.ok) {
+      return respond({ error: "Gemini request failed." }, 502);
+    }
+
+    const result = await geminiResponse.json();
+
+    if (
+      result.status !== "completed" ||
+      typeof result.id !== "string"
+    ) {
+      return respond({ error: "Gemini response was incomplete." }, 502);
+    }
+
+    const reply = result.steps
+      ?.filter(
+        (step: { type?: string }) => step.type === "model_output",
+      )
+      .flatMap(
+        (step: { content?: { type?: string; text?: string }[] }) =>
+          (step.content ?? [])
+            .filter((part) => part.type === "text")
+            .map((part) => part.text ?? ""),
+      )
+      .join("")
+      .trim();
+
+    if (!reply) {
+      return respond(
+        { error: "Gemini returned an empty response." },
+        502,
+      );
+    }
+
+    return respond({
+      reply,
+      interactionId: result.id,
+    });
+  } catch {
+    return respond(
+      { error: "Unable to process your request." },
+      500,
+    );
+  }
+});
