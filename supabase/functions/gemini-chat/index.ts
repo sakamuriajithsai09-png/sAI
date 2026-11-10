@@ -170,28 +170,53 @@ Deno.serve(async (req: Request) => {
     }
 
     const requestBody: Record<string, unknown> = {
-      model: "gemini-3.8-flash",
+      model: "gemini-3.7-flash",
       input: requestHistory,
       store: false,
     };
 
-    const geminiResponse = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/interactions",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": geminiApiKey,
-        },
-        body: JSON.stringify(requestBody),
-      },
-    );
+    // Bounded retry for temporary upstream capacity/rate-limit errors only.
+    const MAX_ATTEMPTS = 3;
+    const RETRYABLE_STATUSES = new Set([429, 503]);
+    let geminiResponse: Response | null = null;
 
-    if (!geminiResponse.ok) {
-      const upstreamError = await geminiResponse.text().catch(() => "");
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      geminiResponse = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": geminiApiKey,
+          },
+          body: JSON.stringify(requestBody),
+        },
+      );
+
+      if (
+        !RETRYABLE_STATUSES.has(geminiResponse.status) ||
+        attempt === MAX_ATTEMPTS
+      ) {
+        break;
+      }
+
+      const retryAfter = Number(geminiResponse.headers.get("Retry-After"));
+      const backoffMs = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter * 1000, 10_000)
+        : 1000 * 2 ** (attempt - 1);
+      console.warn(
+        `Gemini ${geminiResponse.status}, retrying in ${backoffMs}ms (attempt ${attempt}/${MAX_ATTEMPTS})`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, backoffMs));
+    }
+
+    if (!geminiResponse || !geminiResponse.ok) {
+      const upstreamError = geminiResponse
+        ? await geminiResponse.text().catch(() => "")
+        : "no response";
       console.error(
         "Gemini upstream error:",
-        geminiResponse.status,
+        geminiResponse?.status,
         upstreamError.slice(0, 500),
       );
       return respond({ error: "Gemini request failed." }, 502);
