@@ -33,3 +33,5 @@ use the editor.
 - Keep assistant preview routes public; account-only pages live under the client-only `_authenticated` layout, because Cloud sessions are stored in the browser.
 - Own session updates in one root AuthProvider and use `getUser` for validation; sign-out cancels and clears queries before clearing the session and replacing navigation.
 - Store user-facing profile fields in owner-scoped `public.profiles`, created by an Auth lifecycle trigger; privileges never belong in editable profile fields.
+- Store allowlisted personalization separately inside owner-scoped profile preferences; account-keyed queries and identity checks prevent stale settings from crossing account transitions.
+- Keep response-preference instruction generation pure and allowlisted; stage existing Gemini handler changes outside its deployment directory until deployment is separately authorized.

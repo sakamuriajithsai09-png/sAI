@@ -1,6 +1,35 @@
 import { supabase } from "@/integrations/supabase/client";
+import { isRecord, mergePersonalization, normalizePersonalization, validatePersonalization, type Personalization } from './jarvis-personalization';
 
 export type CloudMessageRole = "user" | "assistant" | "system";
+
+async function assertPreferenceOwner(expectedUserId: string) {
+  const userId = await getAuthenticatedUserId();
+  if (userId !== expectedUserId) throw new Error('The signed-in account changed. Please try again.');
+}
+
+export async function getPersonalization(expectedUserId: string): Promise<Personalization> {
+  await assertPreferenceOwner(expectedUserId);
+  const { data, error } = await supabase.from('profiles').select('preferences').eq('id', expectedUserId).single();
+  if (error) throw error;
+  await assertPreferenceOwner(expectedUserId);
+  return normalizePersonalization(isRecord(data.preferences) ? data.preferences['personalization'] : undefined);
+}
+
+export async function savePersonalization(expectedUserId: string, settings: Personalization): Promise<Personalization> {
+  const validated = validatePersonalization(settings);
+  await assertPreferenceOwner(expectedUserId);
+  const { data, error } = await supabase.from('profiles').select('preferences').eq('id', expectedUserId).single();
+  if (error) throw error;
+  const preferences = mergePersonalization(data.preferences, validated);
+  await assertPreferenceOwner(expectedUserId);
+  // Compare the prior JSON to prevent overwriting another concurrent profile update.
+  const result = await supabase.from('profiles').update({ preferences: preferences as import('@/integrations/supabase/types').Json })
+    .eq('id', expectedUserId).eq('preferences', JSON.stringify(data.preferences)).select('preferences').single();
+  if (result.error) throw new Error('Unable to save settings. Refresh and try again.');
+  await assertPreferenceOwner(expectedUserId);
+  return validated;
+}
 
 async function getAuthenticatedUserId() {
   const { data, error } = await supabase.auth.getUser();

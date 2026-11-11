@@ -20,6 +20,9 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { useSpeechRecognition, speak } from "@/lib/voice";
 import { cn } from "@/lib/utils";
+import { usePersonalization } from '@/hooks/use-personalization';
+import { shouldSpeak } from '@/lib/jarvis-personalization';
+import { Button } from '@/components/ui/button';
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -28,6 +31,7 @@ export const Route = createFileRoute("/")({
       { name: "description", content: "Talk to JARVIS by voice or text through the cosmic AI core." },
       { property: "og:title", content: "JARVIS Core — Personal AI Assistant" },
       { property: "og:description", content: "Talk to JARVIS by voice or text through the cosmic AI core." },
+      { property: 'og:type', content: 'website' }, { name: 'twitter:card', content: 'summary' },
     ],
   }),
   component: Index,
@@ -65,6 +69,16 @@ function Index() {
   const [text, setText] = useState("");
   const [state, setState] = useState<CoreState>("idle");
   const [muted, setMuted] = useState(false);
+  const personalization = usePersonalization();
+  const spokenReplies = personalization.ready && !!personalization.query.data && shouldSpeak(personalization.query.data, muted);
+  const speechEnabledRef = useRef(spokenReplies);
+  speechEnabledRef.current = spokenReplies;
+  useEffect(() => {
+    setMuted(false);
+    window.speechSynthesis?.cancel();
+    return () => { window.speechSynthesis?.cancel(); };
+  }, [user?.id]);
+  useEffect(() => { if (!spokenReplies) window.speechSynthesis?.cancel(); }, [spokenReplies]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [restoreError, setRestoreError] = useState<string | null>(null);
@@ -281,6 +295,7 @@ function Index() {
       restoring ||
       restoreError ||
       !sessionVerified ||
+      !personalization.ready ||
       !user
     ) {
       return;
@@ -369,7 +384,7 @@ function Index() {
         },
       ]);
 
-      if (settings.voiceEnabled && !muted) {
+      if (speechEnabledRef.current) {
         speak(assistantReply, {
           voiceName: settings.voiceName,
           rate: settings.rate,
@@ -480,21 +495,24 @@ function Index() {
             </span>
             <span className={cn(
               "flex items-center gap-2 rounded-full border px-3 py-1",
-              settings.voiceEnabled && !muted
+              spokenReplies
                 ? "border-neon/60 text-neon"
                 : "text-muted-foreground"
             )}>
               <span className={cn(
                 "h-1.5 w-1.5 rounded-full",
-                settings.voiceEnabled && !muted
+                spokenReplies
                   ? "bg-neon animate-pulse"
                   : "bg-muted-foreground"
               )} />
-              {settings.voiceEnabled && !muted ? "VOICE ACTIVE" : "VOICE MUTED"}
+              {spokenReplies ? "VOICE ACTIVE" : "VOICE MUTED"}
             </span>
           </div>
         </section>
 
+        {user && !personalization.ready && <div className="text-sm text-muted-foreground" role={personalization.query.isError ? 'alert' : 'status'}>
+          {personalization.query.isError ? <><span>Unable to load your preferences. </span><Button variant="outline" size="sm" onClick={() => void personalization.query.refetch()}>Try again</Button></> : 'Loading preferences…'}
+        </div>}
         {(msgs.length > 0 || restoring || restoreError) && (
           <section className="glass rounded-2xl p-4 max-h-72 overflow-y-auto space-y-3">
             <div className="flex justify-between items-center">
@@ -598,6 +616,7 @@ function Index() {
             onClick={() => (sr.listening ? sr.stop() : sr.start())}
             disabled={
               !sr.supported ||
+              !personalization.ready ||
               restoring ||
               !!restoreError ||
               !sessionVerified ||
@@ -618,6 +637,7 @@ function Index() {
             type="submit"
             disabled={
               !text.trim() ||
+              !personalization.ready ||
               state === "thinking" ||
               restoring ||
               !!restoreError ||
