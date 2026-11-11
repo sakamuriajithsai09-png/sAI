@@ -13,7 +13,7 @@ export async function getPersonalization(expectedUserId: string): Promise<Person
   const { data, error } = await supabase.from('profiles').select('preferences').eq('id', expectedUserId).single();
   if (error) throw error;
   await assertPreferenceOwner(expectedUserId);
-  return normalizePersonalization(isRecord(data.preferences) ? data.preferences.personalization : undefined);
+  return normalizePersonalization(isRecord(data.preferences) ? data.preferences['personalization'] : undefined);
 }
 
 export async function savePersonalization(expectedUserId: string, settings: Personalization): Promise<Personalization> {

@@ -27,7 +27,7 @@ export function normalizePersonalization(value: unknown): Personalization {
       Object.assign(result, { [key]: candidate });
     }
   }
-  if (typeof input.voiceEnabled === 'boolean') result.voiceEnabled = input.voiceEnabled;
+  if (typeof input['voiceEnabled'] === 'boolean') result.voiceEnabled = input['voiceEnabled'];
   return result;
 }
 

@@ -16,7 +16,7 @@ export function usePersonalization() {
       if (!userId) throw new Error('Please sign in first.');
       return getPersonalization(userId);
     },
-    enabled: !!userId, retry: false,
+    enabled: !!userId, retry: false, staleTime: 30_000,
   });
   async function save(settings: Personalization) {
     const owner = userId;
