@@ -103,16 +103,19 @@ Deno.serve(async (req: Request) => {
       return respond({ error: "Conversation not found." }, 404);
     }
 
-    const { data: messages, error: messagesError } = await supabase
+    const { data: recentMessages, error: messagesError } = await supabase
       .from("messages")
       .select("role, content")
       .eq("conversation_id", conversationId)
       .eq("user_id", userId)
-      .order("created_at", { ascending: true });
+      .order("created_at", { ascending: false })
+      .limit(MAX_HISTORY_STEPS);
 
     if (messagesError) {
       return respond({ error: "Unable to access conversation history." }, 500);
     }
+
+    const messages = (recentMessages ?? []).reverse();
 
     type HistoryStep = {
       type: "user_input" | "model_output";
