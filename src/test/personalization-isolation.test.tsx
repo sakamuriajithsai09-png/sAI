@@ -1,6 +1,6 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { defaultPersonalization } from '@/lib/jarvis-personalization';
 const mocks = vi.hoisted(() => ({
@@ -18,6 +18,7 @@ function setup() {
 }
 
 describe('Account-keyed personalization', () => {
+  afterEach(() => cleanup());
   beforeEach(() => { mocks.auth = { user: { id: 'account-a' }, loading: false }; mocks.get.mockReset(); mocks.save.mockReset(); });
   it('loads without saving defaults', async () => {
     mocks.get.mockResolvedValue(defaultPersonalization);
