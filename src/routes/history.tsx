@@ -27,6 +27,9 @@ export const Route = createFileRoute("/history")({
     meta: [
       { title: "Conversation History — JARVIS" },
       { name: "description", content: "Review your conversations with JARVIS." },
+      { property: 'og:title', content: 'Conversation History — JARVIS' },
+      { property: 'og:description', content: 'Review your conversations with JARVIS.' },
+      { property: 'og:type', content: 'website' }, { name: 'twitter:card', content: 'summary' },
     ],
   }),
   component: HistoryPage,

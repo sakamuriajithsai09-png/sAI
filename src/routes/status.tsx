@@ -9,6 +9,7 @@ export const Route = createFileRoute("/status")({
       { name: "description", content: "Live status of JARVIS's interface, voice, memory and AI subsystems." },
       { property: "og:title", content: "System Status — JARVIS" },
       { property: "og:description", content: "Live status of JARVIS's interface, voice, memory and AI subsystems." },
+      { property: 'og:type', content: 'website' }, { name: 'twitter:card', content: 'summary' },
     ],
   }),
   component: StatusPage,

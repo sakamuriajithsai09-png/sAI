@@ -10,6 +10,7 @@ export const Route = createFileRoute("/tools")({
       { name: "description", content: "The tools JARVIS can use: calculator, time, search, reminders, files and images." },
       { property: "og:title", content: "Connected Tools — JARVIS" },
       { property: "og:description", content: "The tools JARVIS can use: calculator, time, search, reminders, files and images." },
+      { property: 'og:type', content: 'website' }, { name: 'twitter:card', content: 'summary' },
     ],
   }),
   component: ToolsPage,

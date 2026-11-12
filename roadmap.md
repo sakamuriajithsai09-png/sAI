@@ -1,3 +1,8 @@
+# PC automation — Open apps and websites
+- [ ] Add reviewed app/website launch requests and a downloadable Windows companion.
+- [ ] Verify request validation, downloads, cancellation, and desktop/mobile layout.
+- [ ] Physical Windows launch check — requires a Windows PC; unavailable in this Linux sandbox.
+
 # Phase 8 — Personalization
 - [x] Read-only inspection of profile preferences, settings, chat, voice, and ownership policies.
 - [x] Obtain approval for the Phase 8 implementation plan.

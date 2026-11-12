@@ -16,6 +16,7 @@ export const Route = createFileRoute("/memory")({
       { name: "description", content: "View, edit and delete what JARVIS remembers about you." },
       { property: "og:title", content: "Personal Memory — JARVIS" },
       { property: "og:description", content: "View, edit and delete what JARVIS remembers about you." },
+      { property: 'og:type', content: 'website' }, { name: 'twitter:card', content: 'summary' },
     ],
   }),
   component: MemoryPage,

@@ -35,3 +35,4 @@ use the editor.
 - Store user-facing profile fields in owner-scoped `public.profiles`, created by an Auth lifecycle trigger; privileges never belong in editable profile fields.
 - Store allowlisted personalization separately inside owner-scoped profile preferences; account-keyed queries and identity checks prevent stale settings from crossing account transitions.
 - Keep response-preference instruction generation pure and allowlisted; stage existing Gemini handler changes outside its deployment directory until deployment is separately authorized.
+- PC launch requests are inert JSON executed only by a local Windows companion with native per-action confirmation and a fixed app allowlist; never add remote listeners or arbitrary command execution.
