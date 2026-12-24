@@ -458,55 +458,42 @@ function Index() {
     taRef.current?.focus();
   }, []);
 
-  const label = {
-    idle: "STANDBY",
-    listening: "LISTENING",
-    thinking: "PROCESSING",
-    speaking: "SPEAKING",
-    error: "CORE OFFLINE",
+  const caption = {
+    idle: "Ready",
+    listening: "Listening",
+    thinking: "Thinking",
+    speaking: "Speaking",
+    error: "Core offline",
   }[state];
+  const canTalk =
+    sr.supported && personalization.ready && !restoring && !restoreError && sessionVerified && !!user;
 
   return (
     <Shell>
-      <div className="mx-auto w-full max-w-4xl flex-1 flex flex-col px-4 md:px-8 pb-4 gap-4">
-        <section className="glow-border glass rounded-3xl flex flex-col items-center py-6 md:py-10">
-          <div className="hidden md:block">
-            <Orb state={state} level={sr.level} size={300} />
+      <div className="mx-auto w-full max-w-3xl flex-1 flex flex-col px-4 md:px-8 pb-4 gap-4">
+        <section
+          className={cn(
+            "relative flex flex-col items-center transition-[flex-basis,min-height] duration-700 ease-out",
+            msgs.length ? "min-h-[200px] flex-[0_0_32vh]" : "min-h-[340px] flex-1",
+          )}
+        >
+          <div className="absolute inset-0">
+            <Orb
+              state={state}
+              level={sr.level}
+              onActivate={canTalk ? () => (sr.listening ? sr.stop() : sr.start()) : undefined}
+            />
           </div>
-          <div className="md:hidden">
-            <Orb state={state} level={sr.level} size={190} />
-          </div>
-          <h1 className="mt-4 font-display text-3xl md:text-5xl font-black tracking-[0.25em] text-gradient">
-            JARVIS CORE
-          </h1>
-          <p className="mt-2 font-display text-[10px] md:text-xs tracking-[0.4em] text-muted-foreground">
-            ALL SYSTEMS OPERATIONAL
-          </p>
-          <div className="mt-4 flex gap-3 text-[10px] md:text-xs font-display tracking-widest">
-            <span className={cn(
-              "flex items-center gap-2 rounded-full border px-3 py-1",
-              sr.listening ? "border-cyan text-cyan" : "text-muted-foreground"
-            )}>
-              <span className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                sr.listening ? "bg-cyan animate-pulse" : "bg-muted-foreground"
-              )} />
-              {label}
-            </span>
-            <span className={cn(
-              "flex items-center gap-2 rounded-full border px-3 py-1",
-              spokenReplies
-                ? "border-neon/60 text-neon"
-                : "text-muted-foreground"
-            )}>
-              <span className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                spokenReplies
-                  ? "bg-neon animate-pulse"
-                  : "bg-muted-foreground"
-              )} />
-              {spokenReplies ? "VOICE ACTIVE" : "VOICE MUTED"}
-            </span>
+          <div className="pointer-events-none relative z-10 mt-auto pb-2 text-center" role="status" aria-live="polite">
+            <p className="font-display text-xl font-light tracking-tight text-gradient">{caption}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {state === "listening" && sr.interim
+                ? sr.interim
+                : canTalk
+                  ? "Tap the core to talk, or type below."
+                  : "Type below to talk to Jarvis."}
+              {!spokenReplies && " Voice replies are off."}
+            </p>
           </div>
         </section>
 
@@ -514,9 +501,9 @@ function Index() {
           {personalization.query.isError ? <><span>Unable to load your preferences. </span><Button variant="outline" size="sm" onClick={() => void personalization.query.refetch()}>Try again</Button></> : 'Loading preferences…'}
         </div>}
         {(msgs.length > 0 || restoring || restoreError) && (
-          <section className="glass rounded-2xl p-4 max-h-72 overflow-y-auto space-y-3">
+          <section className="glass rounded-3xl p-4 max-h-[38vh] overflow-y-auto space-y-3">
             <div className="flex justify-between items-center">
-              <span className="text-xs uppercase tracking-widest text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 Session
               </span>
               <button
@@ -565,7 +552,7 @@ function Index() {
                 <div className={cn(
                   "max-w-[85%] text-sm whitespace-pre-wrap",
                   m.role === "user"
-                    ? "rounded-2xl rounded-br-sm bg-primary text-primary-foreground px-4 py-2"
+                    ? "rounded-2xl rounded-br-sm bg-gradient-to-br from-violet to-primary text-primary-foreground px-4 py-2"
                     : "text-foreground",
                   m.error && "border-l-2 border-destructive pl-3 text-muted-foreground"
                 )}>
@@ -587,7 +574,7 @@ function Index() {
             e.preventDefault();
             void send(text);
           }}
-          className="glow-border glass rounded-2xl p-3 flex items-end gap-2 mt-auto"
+          className="glow-border glass rounded-3xl p-2.5 flex items-end gap-2 mt-auto"
         >
           <textarea
             ref={taRef}

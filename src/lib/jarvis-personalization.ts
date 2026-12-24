@@ -1,5 +1,5 @@
 export const preferenceOptions = {
-  language: ['automatic', 'english', 'telugu', 'telugu-transliteration', 'hindi', 'hindi-transliteration'],
+  language: ['automatic', 'english', 'telugu', 'telugu-transliteration', 'hindi', 'hindi-transliteration', 'tamil', 'kannada', 'malayalam', 'marathi', 'bengali', 'gujarati', 'punjabi', 'urdu'],
   responseLength: ['concise', 'balanced', 'detailed'],
   communicationStyle: ['professional', 'friendly', 'technical', 'simple'],
   technicalLevel: ['beginner', 'intermediate', 'advanced'],
@@ -59,6 +59,14 @@ export function buildPersonalizationInstruction(value: unknown): string {
     'telugu-transliteration': 'Default to Telugu written in Latin transliteration.',
     hindi: 'Default to Hindi in Devanagari.',
     'hindi-transliteration': 'Default to Hindi written in Latin transliteration.',
+    tamil: 'Default to Tamil script.',
+    kannada: 'Default to Kannada script.',
+    malayalam: 'Default to Malayalam script.',
+    marathi: 'Default to Marathi in Devanagari.',
+    bengali: 'Default to Bengali script.',
+    gujarati: 'Default to Gujarati script.',
+    punjabi: 'Default to Punjabi in Gurmukhi script.',
+    urdu: 'Default to Urdu script.',
   }[p.language];
   const length = {
     concise: 'Use short, direct responses without unnecessary elaboration.',

@@ -1,0 +1,9 @@
+@echo off
+rem JARVIS one-file setup. The base64 zip payload is at the end of this file.
+rem Setup-JARVIS.ps1 fills the payload and the encoded PowerShell bootstrap. Do not edit this template.
+setlocal
+title JARVIS Setup
+set "JARVIS_SETUP_SELF=%~f0"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -EncodedCommand __JARVIS_ENCODED_PS__
+exit /b %errorlevel%
+#JARVIS-B64#

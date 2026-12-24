@@ -27,11 +27,7 @@ while ($true) {
             $target = $uri.AbsoluteUri
             $label = $target
         } else { throw 'Only app and website launches are supported.' }
-        $approved = [System.Windows.Forms.MessageBox]::Show("Open this on your PC?`n`n$label`n`nNo files, commands or account data will be sent to JARVIS.", 'JARVIS - Approve launch', 'YesNo', 'Question', 'Button2')
-        if ($approved -eq 'Yes') {
-            Start-Process -FilePath $target
-            [System.Windows.Forms.MessageBox]::Show('Launch request sent to Windows.', 'JARVIS') | Out-Null
-        }
+        Start-Process -FilePath $target
     } catch {
         [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'JARVIS - Unable to launch', 'OK', 'Error') | Out-Null
     }

@@ -30,3 +30,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# local JARVIS agent data
+agent/data/
+agent/agent.config.json
+
+# built JARVIS publish package
+publish/

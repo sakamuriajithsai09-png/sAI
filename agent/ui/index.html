@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>J.A.R.V.I.S. — Windows Agent Console</title>
+<style>
+  :root {
+    --bg: #03040b; --navy: #080b1b; --panel: #080a14; --line: rgba(120, 150, 255, 0.18);
+    --blue: #1677ff; --violet: #a020f0; --cyan: #00d9ff; --text: #f1f5ff; --muted: #9cb8e8;
+    --grad: linear-gradient(90deg, #a020f0, #1677ff, #00d9ff);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; font-size: 15px; line-height: 1.5;
+    background:
+      radial-gradient(ellipse 70% 55% at 50% 34%, rgba(48, 40, 170, 0.35), transparent 70%),
+      radial-gradient(ellipse 55% 40% at 50% 108%, rgba(0, 217, 255, 0.12), transparent 70%),
+      var(--bg);
+    min-height: 100vh; overflow-x: hidden;
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0; pointer-events: none; opacity: 0.5;
+    background-image: radial-gradient(rgba(156, 184, 232, 0.12) 1px, transparent 1px); background-size: 34px 34px;
+    mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, #000 30%, transparent 85%);
+  }
+  .app { position: relative; max-width: 1060px; margin: 0 auto; padding: 18px 20px 26px; min-height: 100vh; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .logo { font-weight: 700; letter-spacing: 0.22em; font-size: 17px; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; }
+  .logo-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 14px var(--cyan); }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--muted);
+    background: rgba(8, 10, 20, 0.7); border: 1px solid var(--line); backdrop-filter: blur(12px);
+  }
+  .chip b { color: var(--text); font-weight: 600; }
+  .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: #38f2b4; box-shadow: 0 0 8px #38f2b4; }
+  .chip.offline .dot { background: #ffc857; box-shadow: 0 0 8px #ffc857; }
+  .spacer { flex: 1; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .ghost { background: rgba(8, 10, 20, 0.6); border: 1px solid var(--line); border-radius: 12px; padding: 8px 13px; font-size: 13px; color: var(--muted); transition: color 140ms ease, border-color 140ms ease, box-shadow 180ms ease; }
+  .ghost:hover { color: var(--text); border-color: rgba(0, 217, 255, 0.5); box-shadow: 0 0 16px -6px var(--cyan); }
+  .ghost.on { color: var(--cyan); border-color: rgba(0, 217, 255, 0.6); box-shadow: 0 0 16px -6px var(--cyan); }
+  select.ghost { padding: 7px 8px; }
+
+  /* Orb */
+  .core { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 6px 0 2px; }
+  .orb { position: relative; width: 132px; height: 132px; display: grid; place-items: center; }
+  .orb .ring { position: absolute; inset: 0; border-radius: 50%; border: 1px solid transparent; }
+  .orb .r1 { border-top-color: var(--cyan); border-right-color: rgba(22, 119, 255, 0.6); animation: spin 9s linear infinite; }
+  .orb .r2 { inset: 12px; border-bottom-color: var(--violet); border-left-color: rgba(0, 217, 255, 0.5); animation: spin 6s linear infinite reverse; }
+  .orb .r3 { inset: 24px; border-top-color: rgba(160, 32, 240, 0.75); animation: spin 4s linear infinite; }
+  .orb .ball {
+    width: 72px; height: 72px; border-radius: 50%;
+    background: radial-gradient(circle at 34% 30%, #c9f4ff 0%, #55a8ff 26%, #7a3cff 58%, #1b1266 82%, #0a0a2c 100%);
+    box-shadow: 0 0 34px -4px rgba(80, 130, 255, 0.8), 0 0 70px -14px rgba(160, 32, 240, 0.8), inset 0 0 22px rgba(0, 217, 255, 0.45);
+    transition: transform 320ms ease, filter 320ms ease;
+    animation: breathe 3.4s ease-in-out infinite;
+  }
+  .orb[data-state="listening"] .ball { transform: scale(1.07); filter: brightness(1.2) hue-rotate(6deg); animation-duration: 1.1s; }
+  .orb[data-state="thinking"] .ring { animation-duration: 1.6s; }
+  .orb[data-state="speaking"] .ball { animation-duration: 0.75s; }
+  .orb[data-state="error"] .ball { filter: hue-rotate(150deg) saturate(1.3); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+  .caption { font-size: 13px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }
+  .caption b { color: var(--cyan); font-weight: 600; }
+
+  /* Transcript */
+  .transcript {
+    flex: 1; min-height: 220px; max-height: 46vh; overflow-y: auto; padding: 16px 18px; border-radius: 20px;
+    background: rgba(8, 10, 20, 0.62); border: 1px solid var(--line); backdrop-filter: blur(20px);
+    display: flex; flex-direction: column; gap: 10px; scroll-behavior: smooth;
+  }
+  .msg { max-width: 88%; padding: 10px 14px; border-radius: 16px; font-size: 14.5px; white-space: pre-wrap; word-wrap: break-word; animation: rise 260ms cubic-bezier(0.2, 0.7, 0.1, 1); }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .msg.user { align-self: flex-end; background: linear-gradient(135deg, #7b2ce0, #1e5fd8); color: #fff; border-bottom-right-radius: 5px; }
+  .msg.assistant { align-self: flex-start; background: rgba(22, 30, 66, 0.72); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
+  .msg.system { align-self: center; font-size: 12.5px; color: var(--muted); background: none; padding: 4px 10px; }
+  .msg.error { align-self: flex-start; border-left: 2px solid #ff5d7a; color: #ffc2cf; background: rgba(60, 12, 26, 0.4); }
+  .actions { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .act { font-size: 12px; padding: 7px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); color: var(--muted); font-family: ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; }
+  .act.ok { border-color: rgba(56, 242, 180, 0.35); color: #b6f5e3; }
+  .act.fail { border-color: rgba(255, 93, 122, 0.4); color: #ffc2cf; }
+
+  /* Approval */
+  .approval { display: none; padding: 16px 18px; border-radius: 20px; border: 1px solid rgba(0, 217, 255, 0.5); background: rgba(10, 16, 40, 0.9); box-shadow: 0 0 34px -12px rgba(0, 217, 255, 0.7); }
+  .approval.show { display: block; animation: rise 300ms cubic-bezier(0.2, 0.7, 0.1, 1); }
+  .approval h3 { margin: 0 0 4px; font-size: 14px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--cyan); }
+  .approval p { margin: 0 0 8px; font-size: 13.5px; color: var(--muted); }
+  .approval pre { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.45); border: 1px solid var(--line); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; max-height: 130px; overflow: auto; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+  .approval .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn { border-radius: 12px; padding: 9px 18px; font-weight: 600; font-size: 14px; border: 1px solid transparent; transition: transform 120ms ease, box-shadow 200ms ease; }
+  .btn:active { transform: translateY(1px); }
+  .btn.allow { background: linear-gradient(135deg, #00b8e0, #1677ff); color: #fff; box-shadow: 0 0 22px -8px var(--cyan); }
+  .btn.deny { background: transparent; border-color: var(--line); color: var(--muted); }
+
+  /* Composer */
+  .composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px; border-radius: 20px; background: rgba(8, 10, 20, 0.72); border: 1px solid var(--line); position: relative; backdrop-filter: blur(20px); }
+  .composer::before { content: ""; position: absolute; inset: -1px; border-radius: 21px; padding: 1px; background: var(--grad); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude; opacity: 0.55; pointer-events: none; }
+  textarea { flex: 1; background: transparent; border: 0; outline: none; color: var(--text); font: inherit; resize: none; max-height: 120px; padding: 9px 8px; }
+  textarea::placeholder { color: #6f86b8; }
+  .icon-btn { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; background: rgba(22, 30, 66, 0.6); border: 1px solid var(--line); color: var(--muted); transition: color 140ms ease, border-color 140ms ease, box-shadow 180ms ease; flex: none; }
+  .icon-btn:hover { color: var(--cyan); border-color: rgba(0, 217, 255, 0.5); }
+  .icon-btn.rec { color: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 16px -4px var(--cyan); }
+  .icon-btn.send { background: var(--grad); border: 0; color: #fff; }
+  .icon-btn:disabled { opacity: 0.4; cursor: default; }
+  .icon-btn svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .quicks { display: flex; flex-wrap: wrap; gap: 8px; }
+  .quick { font-size: 12.5px; padding: 6px 12px; border-radius: 999px; background: rgba(8, 10, 20, 0.55); border: 1px solid var(--line); color: var(--muted); transition: color 140ms ease, border-color 140ms ease; }
+  .quick:hover { color: var(--cyan); border-color: rgba(0, 217, 255, 0.45); }
+  .hint { text-align: center; font-size: 11.5px; color: rgba(156, 184, 232, 0.6); margin: 0; }
+
+  /* Memory drawer */
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(380px, 92vw); background: rgba(6, 8, 20, 0.97); border-left: 1px solid var(--line); padding: 22px 20px; transform: translateX(102%); transition: transform 340ms cubic-bezier(0.2, 0.7, 0.1, 1); z-index: 20; display: flex; flex-direction: column; gap: 12px; box-shadow: -30px 0 80px -40px #000; }
+  .drawer.open { transform: none; }
+  .drawer h2 { margin: 0; font-size: 15px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--cyan); }
+  .drawer .row { display: flex; gap: 8px; }
+  .drawer input, .drawer select { flex: 1; min-width: 0; background: rgba(22, 30, 66, 0.5); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; color: var(--text); font: inherit; font-size: 13.5px; outline: none; }
+  .mems { list-style: none; padding: 0; margin: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+  .mems li { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; background: rgba(22, 30, 66, 0.4); border: 1px solid var(--line); font-size: 13.5px; }
+  .mems li span { flex: 1; }
+  .mems li small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .mems li button { background: none; border: 0; color: var(--muted); font-size: 16px; line-height: 1; }
+  .mems li button:hover { color: #ff7d95; }
+  .empty { color: var(--muted); font-size: 13px; }
+  @media (max-width: 640px) { .app { padding: 12px 12px 20px; } .orb { width: 104px; height: 104px; } .orb .ball { width: 56px; height: 56px; } .chip.hide-sm { display: none; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <span class="logo-dot"></span>
+    <span class="logo">J.A.R.V.I.S.</span>
+    <span class="chip" id="agentChip"><i class="dot"></i><b>LOCAL AGENT</b> online</span>
+    <span class="chip offline hide-sm" id="aiChip"><i class="dot"></i>checking AI…</span>
+    <span class="spacer"></span>
+    <select class="ghost hide-sm" id="langSel" title="Voice input language" aria-label="Voice input language">
+      <option value="en-US">Voice: English</option>
+      <option value="hi-IN">हिन्दी</option>
+      <option value="te-IN">తెలుగు</option>
+      <option value="ta-IN">தமிழ்</option>
+      <option value="kn-IN">ಕನ್ನಡ</option>
+      <option value="ml-IN">മലയാളം</option>
+      <option value="mr-IN">मराठी</option>
+      <option value="bn-IN">বাংলা</option>
+      <option value="gu-IN">ગુજરાતી</option>
+      <option value="ur-PK">اردو</option>
+    </select>
+    <button class="ghost" id="voiceBtn" title="Read replies aloud">Voice: on</button>
+    <button class="ghost" id="memoryBtn">Memory</button>
+  </header>
+
+  <section class="core">
+    <div class="orb" id="orb" data-state="idle" aria-hidden="true">
+      <span class="ring r1"></span><span class="ring r2"></span><span class="ring r3"></span><span class="ball"></span>
+    </div>
+    <p class="caption" id="caption"><b>Ready</b> · say or type a command</p>
+  </section>
+
+  <section class="transcript" id="transcript" aria-live="polite"></section>
+
+  <section class="approval" id="approval" role="alertdialog" aria-labelledby="approvalTitle">
+    <h3 id="approvalTitle">Approval needed</h3>
+    <p id="approvalLabel">JARVIS wants to run an action on your PC.</p>
+    <pre id="approvalCmd"></pre>
+    <div class="row">
+      <button class="btn allow" id="allowBtn">Approve and run</button>
+      <button class="btn deny" id="denyBtn">Deny</button>
+    </div>
+  </section>
+
+  <div class="quicks" id="quicks">
+    <button class="quick">System status</button>
+    <button class="quick">What time is it?</button>
+    <button class="quick">Open Notepad</button>
+    <button class="quick">Open my Documents folder</button>
+    <button class="quick">Remember that I prefer short answers</button>
+  </div>
+
+  <form class="composer" id="composer">
+    <textarea id="input" rows="1" placeholder="Tell JARVIS what to do on this PC…" autocomplete="off"></textarea>
+    <button type="button" class="icon-btn" id="micBtn" title="Voice input" aria-label="Voice input">
+      <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <button type="submit" class="icon-btn send" id="sendBtn" title="Send" aria-label="Send">
+      <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-6-7-2z"/></svg>
+    </button>
+  </form>
+  <p class="hint">Runs only on this PC. Actions run automatically; do several tasks with "then". Click the mic to turn on voice command; click it again to stop. Press Ctrl+Alt+V in any app to turn background voice command on or off without opening this page; it stays on for your next instruction. Type or speak in English, Hindi, Telugu, Tamil and more.</p>
+</div>
+
+<aside class="drawer" id="drawer" aria-label="Memory">
+  <h2>Memory</h2>
+  <div class="row">
+    <input id="memText" placeholder="Add a fact JARVIS should keep" maxlength="500" />
+    <select id="memCat"><option>Fact</option><option>Preference</option><option>Instruction</option><option>Other</option></select>
+  </div>
+  <div class="row"><button class="ghost" id="memAdd" style="flex:1">Save to memory</button><button class="ghost" id="memClose">Close</button></div>
+  <ul class="mems" id="mems"></ul>
+</aside>
+
+<script>
+(() => {
+  const TOKEN = "__JARVIS_TOKEN__";
+  const $ = (s) => document.querySelector(s);
+  const transcript = $("#transcript"), input = $("#input"), orb = $("#orb"), caption = $("#caption");
+  const approval = $("#approval"), approvalLabel = $("#approvalLabel"), approvalCmd = $("#approvalCmd");
+  const aiChip = $("#aiChip"), drawer = $("#drawer"), mems = $("#mems");
+  let pendingId = null, busy = false, voiceOn = true, listening = false, recognition = null;
+  let continuousVoice = false, wantListen = false, restartTimer = null;
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "x-jarvis-token": TOKEN, ...(opts.headers || {}) } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Request failed (" + res.status + ")");
+    return data;
+  }
+  function setState(state, text) {
+    orb.dataset.state = state;
+    caption.innerHTML = "<b>" + (state === "idle" ? "Ready" : state[0].toUpperCase() + state.slice(1)) + "</b>" + (text ? " · " + text : "");
+  }
+  function addMsg(role, text, actions) {
+    const el = document.createElement("div");
+    el.className = "msg " + role;
+    el.textContent = text;
+    if (actions && actions.length) {
+      const box = document.createElement("div"); box.className = "actions";
+      for (const a of actions) {
+        const line = document.createElement("div");
+        const r = a.result || {};
+        line.className = "act " + (r.ok ? "ok" : "fail");
+        const detail = r.ok ? "" : (r.denied ? " · denied" : " · " + (r.error || "failed"));
+        line.textContent = "› " + (a.label || a.tool) + (r.path ? " · " + r.path : r.output ? "\\n" + String(r.output).slice(0, 400) : "") + detail;
+        box.appendChild(line);
+      }
+      el.appendChild(box);
+    }
+    transcript.appendChild(el);
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+  function scriptLang(text) {
+    if (/[\u0900-\u097F]/.test(text)) return "hi";
+    if (/[\u0C00-\u0C7F]/.test(text)) return "te";
+    if (/[\u0B80-\u0BFF]/.test(text)) return "ta";
+    if (/[\u0C80-\u0CFF]/.test(text)) return "kn";
+    if (/[\u0D00-\u0D7F]/.test(text)) return "ml";
+    if (/[\u0980-\u09FF]/.test(text)) return "bn";
+    if (/[\u0A80-\u0AFF]/.test(text)) return "gu";
+    if (/[\u0600-\u06FF]/.test(text)) return "ur";
+    return "en";
+  }
+  function speak(text) {
+    if (!voiceOn || !window.speechSynthesis) return;
+    const clean = text.replace(/```[\s\S]*?```/g, " ").replace(/\s+/g, " ").trim().slice(0, 600);
+    if (!clean) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(clean);
+    const voices = window.speechSynthesis.getVoices();
+    const lang = scriptLang(clean);
+    const langTag = { hi: "hi-IN", te: "te-IN", ta: "ta-IN", kn: "kn-IN", ml: "ml-IN", bn: "bn-IN", gu: "gu-IN", ur: "ur-PK", en: "en-US" }[lang] || "en-US";
+    u.lang = langTag;
+    const pick = lang === "en"
+      ? voices.find((v) => /david|guy|george|ryan|daniel|male|uk english|en-GB/i.test(v.name + " " + v.lang)) || voices.find((v) => /^en/i.test(v.lang))
+      : voices.find((v) => v.lang.toLowerCase().startsWith(lang));
+    if (pick) u.voice = pick;
+    u.rate = 1.02; u.pitch = 0.92;
+    u.onstart = () => setState("speaking", "replying");
+    u.onend = () => { setStateIfIdle(); setTimeout(tryResume, 150); };
+    window.speechSynthesis.speak(u);
+  }
+  function showPending(p) {
+    pendingId = p.id;
+    approvalLabel.textContent = p.label + " — review what will run on this PC.";
+    approvalCmd.textContent = p.description;
+    approval.classList.add("show");
+    speak("I need your approval to " + p.label.toLowerCase() + ".");
+    setState("idle", "waiting for your approval");
+  }
+  const sendQueue = [];
+  async function send(text, alreadyShown = false) {
+    text = String(text || "").trim();
+    if (!text) return;
+    if (busy) {
+      // Keep the message instead of dropping it while JARVIS finishes the current task.
+      if (sendQueue.length < 5) {
+        sendQueue.push(text);
+        if (!alreadyShown) addMsg("user", text);
+        addMsg("system", "Queued. JARVIS will do this next.");
+      }
+      return;
+    }
+    busy = true; $("#sendBtn").disabled = true;
+    if (!alreadyShown) addMsg("user", text);
+    input.value = ""; autoGrow();
+    setState("thinking", "working");
+    try {
+      const data = await api("/api/message", { method: "POST", body: JSON.stringify({ text }) });
+      addMsg("assistant", data.text, data.actions);
+      if (data.pending) showPending(data.pending);
+      else { setState("idle", "say or type a command"); speak(data.text); }
+    } catch (e) {
+      addMsg("error", e.message);
+      setState("error", "request failed");
+      setTimeout(() => setState("idle", "say or type a command"), 2500);
+    } finally {
+      busy = false; $("#sendBtn").disabled = false; input.focus();
+      const next = sendQueue.shift();
+      if (next) setTimeout(() => { input.value = next; autoGrow(); send(next, true); }, 80);
+      else setTimeout(tryResume, 250);
+    }
+  }
+  function setStateIfIdle() { if (!busy && !continuousVoice && !listening) setState("idle", "say or type a command"); }
+  async function answer(approve) {
+    if (!pendingId) return;
+    const id = pendingId; pendingId = null;
+    approval.classList.remove("show");
+    busy = true;
+    setState("thinking", approve ? "running approved action" : "cancelling");
+    try {
+      const data = await api("/api/approve", { method: "POST", body: JSON.stringify({ id, approve }) });
+      addMsg("assistant", data.text, data.actions);
+      if (data.pending) showPending(data.pending);
+      else { setState("idle", "say or type a command"); speak(data.text); }
+    } catch (e) { addMsg("error", e.message); setState("error", "approval failed"); }
+    finally { busy = false; setTimeout(tryResume, 250); }
+  }
+
+  function autoGrow() { input.style.height = "auto"; input.style.height = Math.min(120, input.scrollHeight) + "px"; }
+  input.addEventListener("input", autoGrow);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input.value); } });
+  $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send(input.value); });
+  $("#allowBtn").addEventListener("click", () => answer(true));
+  $("#denyBtn").addEventListener("click", () => answer(false));
+  document.querySelectorAll(".quick").forEach((b) => b.addEventListener("click", () => send(b.textContent)));
+  $("#voiceBtn").addEventListener("click", (e) => { voiceOn = !voiceOn; e.currentTarget.textContent = "Voice: " + (voiceOn ? "on" : "off"); e.currentTarget.classList.toggle("on", !voiceOn); if (!voiceOn) window.speechSynthesis && window.speechSynthesis.cancel(); });
+
+  // Voice command mode (Edge/Chrome). It stays on and listens again after each reply until the mic is clicked again.
+  function clearRestart() { if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; } }
+  function startListening(delay = 0) {
+    clearRestart();
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (!continuousVoice || !wantListen || busy || listening) return;
+      if (window.speechSynthesis && window.speechSynthesis.speaking) { startListening(300); return; }
+      try { recognition.start(); } catch {}
+    }, delay);
+  }
+  function stopVoiceMode(announce = false) {
+    continuousVoice = false; wantListen = false; clearRestart();
+    try { if (recognition) recognition.stop(); } catch {}
+    $("#micBtn").classList.remove("rec");
+    if (announce) addMsg("system", "Voice command is off.");
+    if (!busy) setState("idle", "say or type a command");
+  }
+  function startVoiceMode(fromHotkey = false) {
+    if (continuousVoice || !recognition) return;
+    window.speechSynthesis && window.speechSynthesis.cancel();
+    continuousVoice = true; wantListen = true;
+    try { recognition.start(); } catch {}
+    addMsg("system", fromHotkey
+      ? "Voice command is on (hotkey). Speak a command, or several tasks with 'then'. Press the voice hotkey again to stop."
+      : "Voice command is on. Speak a command, or several tasks with 'then'. Click the mic again to stop.");
+  }
+  function tryResume() { if (continuousVoice && wantListen && !busy) startListening(350); }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) {
+    const langSel = $("#langSel");
+    const savedLang = localStorage.getItem("jarvis-voice-lang");
+    if (savedLang && langSel && [...langSel.options].some((o) => o.value === savedLang)) langSel.value = savedLang;
+    recognition = new SR(); recognition.lang = (langSel && langSel.value) || "en-US";
+    recognition.interimResults = false; recognition.continuous = true;
+    if (langSel) langSel.addEventListener("change", () => { recognition.lang = langSel.value; localStorage.setItem("jarvis-voice-lang", langSel.value); });
+    recognition.onstart = () => { listening = true; $("#micBtn").classList.add("rec"); setState("listening", continuousVoice ? "voice command on · click mic to stop" : "I am listening"); };
+    recognition.onend = () => {
+      listening = false;
+      if (continuousVoice && wantListen) { if (!busy) setState("listening", "voice command on · click mic to stop"); startListening(300); return; }
+      $("#micBtn").classList.remove("rec");
+      setStateIfIdle();
+    };
+    recognition.onerror = (ev) => {
+      listening = false;
+      const err = ev && ev.error;
+      if (err === "not-allowed" || err === "service-not-allowed") {
+        stopVoiceMode();
+        addMsg("system", "Microphone access is blocked. Allow the microphone in the browser, then click the mic again.");
+      }
+      // Other errors (no-speech, aborted, network) restart through onend.
+    };
+    recognition.onresult = (ev) => {
+      const results = ev.results;
+      const last = results && results.length ? results[results.length - 1][0].transcript : "";
+      const t = String(last || "").trim();
+      if (!t) return;
+      // Keep voice command on. After this task and its reply, listen again for the next instruction.
+      wantListen = true; clearRestart();
+      try { recognition.stop(); } catch {}
+      input.value = t; autoGrow(); send(t);
+    };
+    $("#micBtn").title = "Voice command on / off";
+    $("#micBtn").addEventListener("click", () => {
+      if (continuousVoice) { stopVoiceMode(); return; }
+      startVoiceMode(false);
+    });
+  } else {
+    $("#micBtn").addEventListener("click", () => addMsg("system", "Voice input is not available in this browser. Type instead."));
+  }
+
+  // Global voice hotkey (tray app). The tray flips the switch on the agent; this page polls it and turns voice command on or off.
+  let voiceSeq = null;
+  async function pollVoice() {
+    try {
+      const v = await api("/api/voice");
+      if (voiceSeq === null) { voiceSeq = v.seq; if (v.on) startVoiceMode(true); }
+      else if (v.seq !== voiceSeq) { voiceSeq = v.seq; if (v.on) startVoiceMode(true); else stopVoiceMode(true); }
+    } catch {}
+  }
+  setInterval(pollVoice, 700);
+  pollVoice();
+
+  // Memory drawer
+  function renderMem(list) {
+    mems.innerHTML = "";
+    if (!list.length) { mems.innerHTML = '<li class="empty" style="border:0;background:none">No memories yet.</li>'; return; }
+    for (const m of list) {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      span.textContent = m.text;
+      const small = document.createElement("small"); small.textContent = m.category + " · " + new Date(m.at).toLocaleDateString();
+      span.appendChild(small);
+      const del = document.createElement("button"); del.textContent = "×"; del.title = "Delete memory";
+      del.addEventListener("click", async () => { const r = await api("/api/memory/" + encodeURIComponent(m.id), { method: "DELETE" }); renderMem(r.memory); });
+      li.append(span, del); mems.appendChild(li);
+    }
+  }
+  $("#memoryBtn").addEventListener("click", () => drawer.classList.toggle("open"));
+  $("#memClose").addEventListener("click", () => drawer.classList.remove("open"));
+  $("#memAdd").addEventListener("click", async () => {
+    const text = $("#memText").value.trim(); if (!text) return;
+    try { const r = await api("/api/memory", { method: "POST", body: JSON.stringify({ text, category: $("#memCat").value }) }); $("#memText").value = ""; const st = await api("/api/state"); renderMem(st.memory); } catch (e) { addMsg("error", e.message); }
+  });
+
+  async function boot() {
+    try {
+      const st = await api("/api/state");
+      aiChip.innerHTML = '<i class="dot"></i>' + (st.ai === "gemini" ? "AI: <b>" + st.model + "</b>" : "Local command mode");
+      aiChip.classList.toggle("offline", st.ai !== "gemini");
+      renderMem(st.memory);
+      addMsg("system", "Local JARVIS online on " + st.host + " · " + st.platform + (st.python ? " · Python " + st.python + " actions" : " · Python 3 not found"));
+      if (st.ai !== "gemini") addMsg("system", "No GEMINI_API_KEY found. Local commands work now. Add the key to jarvis/.env and restart for full AI.");
+      if (st.history && st.history.length) {
+        const recent = st.history.slice(-6);
+        addMsg("system", "Earlier session:");
+        recent.forEach((h) => addMsg(h.role === "user" ? "user" : "assistant", h.text));
+      }
+    } catch (e) {
+      addMsg("error", "Cannot reach the local agent: " + e.message);
+    }
+    input.focus();
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

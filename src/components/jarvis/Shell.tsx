@@ -35,18 +35,18 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col">
       <Particles />
-      <header className="flex items-center justify-between px-4 md:px-8 py-4">
-        <Link to="/" className="font-display text-xl md:text-2xl font-bold tracking-[0.3em] text-cyan text-glow">
-          J.A.R.V.I.S.
+      <header className="relative z-20 flex items-center justify-between px-4 md:px-8 py-4">
+        <Link to="/" className="font-display text-lg font-medium tracking-tight text-gradient">
+          Jarvis
         </Link>
-        <nav className="hidden lg:flex items-center gap-1 glass rounded-full px-2 py-1">
+        <nav className="hidden lg:flex items-center gap-0.5 glass rounded-full p-1">
           {nav.map((n) => (
             <Link
               key={n.to}
               to={n.to}
               activeOptions={{ exact: true }}
-              className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs uppercase tracking-wider text-muted-foreground hover:text-cyan transition-colors"
-              activeProps={{ className: "!text-cyan bg-accent" }}
+              className="flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
+              activeProps={{ className: "!text-foreground nav-active" }}
             >
               <n.icon className="h-3.5 w-3.5" />
               {n.label}
@@ -54,8 +54,8 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="flex items-center gap-2">
-          <span className="hidden xl:flex glow-border rounded-full px-3 py-1.5 font-display text-[10px] md:text-xs tracking-widest text-foreground items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-cyan animate-pulse" /> SYSTEM ONLINE
+          <span className="hidden xl:flex glass rounded-full px-3 py-1.5 text-xs text-foreground items-center gap-2">
+            <span className="h-1.5 w-1.5 rounded-full bg-cyan shadow-[0_0_10px_var(--cyan)] animate-pulse" /> Online
           </span>
           {!loading && (user ? <>
             <Button asChild variant="outline" size="sm"><Link to="/account"><UserRound /><span className="hidden sm:inline">Account</span></Link></Button>
@@ -83,7 +83,7 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
       )}
-      <main className="flex-1 flex flex-col">{children}</main>
+      <main className="relative z-10 flex-1 flex flex-col">{children}</main>
     </div>
   );
 }
@@ -91,7 +91,7 @@ export function Shell({ children }: { children: ReactNode }) {
 export function Page({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
     <div className="mx-auto w-full max-w-4xl px-4 md:px-8 py-6">
-      <h1 className="font-display text-2xl md:text-3xl font-bold tracking-widest text-gradient">{title}</h1>
+      <h1 className="font-display text-2xl md:text-3xl font-medium tracking-tight text-gradient">{title}</h1>
       <p className="mt-1 text-muted-foreground">{subtitle}</p>
       <div className="mt-6 space-y-4">{children}</div>
     </div>
@@ -104,12 +104,12 @@ export function Panel({ children, className = "" }: { children: ReactNode; class
 
 export function Badge({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "cyan" | "neon" }) {
   const c = tone === "cyan" ? "text-cyan border-cyan/40" : tone === "neon" ? "text-neon border-neon/50" : "text-muted-foreground";
-  return <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider ${c}`}>{children}</span>;
+  return <span className={`rounded-full border px-2.5 py-0.5 text-[11px] ${c}`}>{children}</span>;
 }
 
 export const btn =
   "inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-all disabled:opacity-40";
-export const btnPrimary = `${btn} bg-primary text-primary-foreground hover:shadow-[0_0_20px_var(--primary)]`;
+export const btnPrimary = `${btn} bg-primary text-primary-foreground hover:shadow-[0_0_24px_-2px_var(--primary)]`;
 export const btnGhost = `${btn} border border-border text-muted-foreground hover:text-cyan hover:border-cyan/50`;
 export const input =
   "w-full rounded-xl bg-navy/60 border border-input px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring";

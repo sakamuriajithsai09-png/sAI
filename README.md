@@ -1,5 +1,7 @@
 # Memory Bloom Assistant
 
+> Windows agent: double-click `JARVIS.cmd` to run JARVIS locally on your PC. See [WINDOWS-AGENT.md](WINDOWS-AGENT.md).
+
 # PROJECT: JARVIS — PERSONAL AI ASSISTANT
 
 Act as a senior AI systems architect, full-stack developer, UI/UX designer and AI integration specialist.

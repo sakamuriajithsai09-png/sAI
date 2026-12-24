@@ -11,6 +11,8 @@ import { input } from './Shell';
 const labels: Record<string, string> = {
   automatic: 'Automatic language matching', english: 'English', telugu: 'Telugu',
   'telugu-transliteration': 'Telugu transliteration', hindi: 'Hindi', 'hindi-transliteration': 'Hindi transliteration',
+  tamil: 'Tamil', kannada: 'Kannada', malayalam: 'Malayalam', marathi: 'Marathi',
+  bengali: 'Bengali', gujarati: 'Gujarati', punjabi: 'Punjabi', urdu: 'Urdu',
   concise: 'Concise', balanced: 'Balanced', detailed: 'Detailed', professional: 'Professional',
   friendly: 'Friendly', technical: 'Technical', simple: 'Simple and beginner-friendly',
   beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced',

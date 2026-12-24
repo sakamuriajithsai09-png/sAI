@@ -5,8 +5,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-display: "Orbitron", sans-serif;
-  --font-sans: "Exo 2", sans-serif;
+  --font-display: "Unbounded", sans-serif;
+  --font-sans: "Sora", sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -34,6 +34,8 @@
   --color-neon: var(--neon);
   --color-cyan: var(--cyan);
   --color-navy: var(--navy);
+  --color-mint: var(--mint);
+  --color-violet: var(--violet);
   --color-google-background: var(--google-background);
   --color-google-foreground: var(--google-foreground);
   --color-google-border: var(--google-border);
@@ -41,29 +43,31 @@
 
 :root {
   --radius: 0.875rem;
-  --background: oklch(0.1 0.015 275);        /* #03040B */
-  --navy: oklch(0.16 0.04 270);              /* #080B1B */
-  --foreground: oklch(0.96 0.015 270);       /* #F1F5FF */
-  --card: oklch(0.14 0.02 275);              /* #080A14 */
-  --card-foreground: oklch(0.96 0.015 270);
-  --popover: oklch(0.14 0.02 275);
-  --popover-foreground: oklch(0.96 0.015 270);
-  --primary: oklch(0.6 0.21 258);            /* #1677FF */
-  --primary-foreground: oklch(0.98 0.01 270);
-  --neon: oklch(0.56 0.29 307);              /* #A020F0 */
-  --cyan: oklch(0.82 0.15 215);              /* #00D9FF */
-  --secondary: oklch(0.2 0.04 270);
-  --secondary-foreground: oklch(0.96 0.015 270);
-  --muted: oklch(0.2 0.035 270);
-  --muted-foreground: oklch(0.78 0.07 260);  /* #9CB8E8 */
-  --accent: oklch(0.24 0.06 280);
-  --accent-foreground: oklch(0.96 0.015 270);
-  --destructive: oklch(0.62 0.22 22);
+  --background: oklch(0.09 0.02 285);
+  --navy: oklch(0.15 0.04 285);
+  --foreground: oklch(0.96 0.012 190);
+  --card: oklch(0.13 0.03 285);
+  --card-foreground: oklch(0.96 0.012 190);
+  --popover: oklch(0.13 0.03 285);
+  --popover-foreground: oklch(0.96 0.012 190);
+  --primary: oklch(0.7 0.19 295);
+  --primary-foreground: oklch(0.12 0.03 285);
+  --violet: oklch(0.72 0.19 300);
+  --neon: var(--violet);
+  --mint: oklch(0.88 0.15 170);
+  --cyan: var(--mint);
+  --secondary: oklch(0.2 0.04 285);
+  --secondary-foreground: oklch(0.96 0.012 190);
+  --muted: oklch(0.2 0.035 285);
+  --muted-foreground: oklch(0.76 0.04 280);
+  --accent: oklch(0.24 0.06 290);
+  --accent-foreground: oklch(0.96 0.012 190);
+  --destructive: oklch(0.68 0.21 18);
   --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.6 0.15 280 / 25%);
-  --input: oklch(0.6 0.15 280 / 30%);
-  --ring: oklch(0.82 0.15 215);
-  --gradient-glow: linear-gradient(90deg, var(--neon), var(--primary), var(--cyan));
+  --border: oklch(0.75 0.12 290 / 22%);
+  --input: oklch(0.75 0.12 290 / 28%);
+  --ring: oklch(0.88 0.15 170);
+  --gradient-glow: linear-gradient(90deg, var(--violet), var(--mint));
   --google-background: #131314;
   --google-foreground: #E3E3E3;
   --google-border: #8E918F;
@@ -79,8 +83,8 @@
     color: var(--color-foreground);
     font-family: var(--font-sans);
     background:
-      radial-gradient(ellipse 70% 50% at 50% 30%, oklch(0.3 0.15 290 / 35%), transparent 70%),
-      radial-gradient(ellipse 60% 40% at 50% 100%, oklch(0.35 0.15 258 / 25%), transparent 70%),
+      radial-gradient(ellipse 80% 55% at 50% 40%, oklch(0.28 0.14 295 / 30%), transparent 70%),
+      radial-gradient(ellipse 60% 40% at 50% 105%, oklch(0.4 0.12 170 / 14%), transparent 70%),
       var(--color-background);
     min-height: 100vh;
   }
@@ -88,7 +92,7 @@
 
 @utility glass {
   background: color-mix(in oklab, var(--card) 65%, transparent);
-  backdrop-filter: blur(18px);
+  backdrop-filter: blur(22px) saturate(1.3);
   border: 1px solid var(--border);
 }
 
@@ -124,3 +128,8 @@
 @keyframes spin-rev { to { transform: rotate(-360deg); } }
 @keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.04); } }
 @keyframes drift { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: .8; } 100% { transform: translateY(-100vh); opacity: 0; } }
+
+.nav-active {
+  background: linear-gradient(135deg, color-mix(in oklab, var(--violet) 22%, transparent), color-mix(in oklab, var(--mint) 14%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--mint) 35%, transparent), 0 0 18px -6px var(--mint);
+}
