@@ -3,6 +3,7 @@
 // This program unpacks the zip to %LOCALAPPDATA%\Programs\JARVIS and starts Install-JARVIS.cmd.
 // Test hooks (optional): JARVIS_SETUP_PARENT sets the parent folder (default %LOCALAPPDATA%\Programs),
 // JARVIS_SETUP_EXTRACT_ONLY=1 stops after unpacking.
+// JARVIS_SETUP_INSTALL_ARGS runs Install-JARVIS.ps1 directly with these options (for example -SkipKey -NoStart).
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -61,9 +62,20 @@ static class JarvisSetup
             if (extractOnly) { Console.WriteLine("Extract only: done."); return 0; }
 
             Console.WriteLine("Starting the setup...");
-            ProcessStartInfo psi = new ProcessStartInfo(
-                Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-                "/c \"\"" + install + "\"\"");
+            ProcessStartInfo psi;
+            string extraArgs = Environment.GetEnvironmentVariable("JARVIS_SETUP_INSTALL_ARGS");
+            if (!string.IsNullOrEmpty(extraArgs))
+            {
+                psi = new ProcessStartInfo(
+                    Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+                    "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(dest, "Install-JARVIS.ps1") + "\" " + extraArgs);
+            }
+            else
+            {
+                psi = new ProcessStartInfo(
+                    Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                    "/c \"\"" + install + "\"\"");
+            }
             psi.WorkingDirectory = dest;
             psi.UseShellExecute = false;
             using (Process p = Process.Start(psi)) { p.WaitForExit(); }
