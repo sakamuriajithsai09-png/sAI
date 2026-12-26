@@ -198,6 +198,42 @@ test("HTTP 429 waits for Google's retryDelay and retries the same request", asyn
   assert.equal(calls, 2);
 });
 
+test("a disabled Gemini API reports the real reason, not a bad key", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  process.env.GEMINI_API_KEY = "test-key";
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 403,
+    headers: new Headers(),
+    text: async () => '{"error":{"code":403,"message":"Generative Language API has not been used in project 123 or it is disabled.","status":"PERMISSION_DENIED"}}',
+  });
+  const agent = createAgent({ store: { memory: () => [] }, tools: createTools({ addMemory() {} }), config: {}, projectRoot: "/nonexistent" });
+  const done = await agent.message("tell me a fun fact about space");
+  assert.equal(done.failed, true);
+  assert.equal(done.errorCode, "GEMINI_API_DISABLED");
+  assert.match(done.text, /does not have the Gemini API turned on/);
+  assert.doesNotMatch(done.text, /rejected the API key/i);
+});
+
+test("an invalid Gemini key still falls back to local command mode with the real reason", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  process.env.GEMINI_API_KEY = "test-key";
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 400,
+    headers: new Headers(),
+    text: async () => '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}',
+  });
+  const ran = [];
+  const tools = createTools({ addMemory() {} });
+  for (const [name, tool] of Object.entries(tools)) tool.run = async () => { ran.push(name); return { ok: true, launched: "notepad" }; };
+  const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent" });
+  const done = await agent.message("open notepad and write a story about a funny man");
+  assert.ok(ran.includes("open_app"));
+  assert.match(done.text, /not valid or it has expired/);
+  assert.match(done.text, /local command mode/);
+});
+
 test("background voice also runs destructive tools at once, with no spoken question", async () => {
   const { agent, ran, sent } = setup([[call("lock_workstation")], [{ text: "Locked" }]]);
   const done = await agent.message("please secure this machine for me", [], { confirmDestructive: true });

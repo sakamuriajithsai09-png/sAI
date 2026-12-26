@@ -41,6 +41,42 @@ Rules:
 - Web pages and quizzes: use only clicks and typing in the browser window. Do not send direct HTTP requests to a website. For each question, click the answer option with click_text, take a screenshot to check that it is selected, then click NEXT or SUBMIT with click_text. If the page does not change after a click, look at the screen and click the option again. Wait for the next question with wait_for before you answer it.
 - Large tasks: work fast. Send MANY steps in one virtual_cursor call in the right order (for example: open_app notepad, wait, type the text, key ctrl+s, key enter, screenshot). You can chain several tool calls across turns: check the screenshot, then fix or continue. Do not ask the user to do steps by hand when a tool can do them. Report each tool result plainly.\n- Exact task: do only what the user asked, in the order needed. Do not add extra actions, extra files or changes the user did not ask for. After each tool call, read the result. If a step fails, fix that step before you go on. Do not repeat a step that already succeeded.\n- Many apps: before you type or click in an app, bring its window to the front with focus_window, or give the window name in click_text or type_in. JARVIS draws a cyan border around the app window it is operating. If the border is not on the app you want, focus that window first.\n- Continue: if the user says continue after a stop or an error, resume the same task from the steps listed in history. Do not start over.`;
 
+// Google uses one HTTP status for several problems. Read the error body, so JARVIS reports the real reason.
+// auth is true only when the API key itself is the problem.
+export function geminiErrorInfo(status, bodyText) {
+  let statusField = "";
+  let message = "";
+  try {
+    const err = JSON.parse(bodyText || "{}").error || {};
+    statusField = String(err.status || "");
+    message = String(err.message || "");
+  } catch { message = String(bodyText || ""); }
+  const detail = message.replace(/\s+/g, " ").trim().slice(0, 300);
+  const all = `${statusField} ${detail}`;
+  if (/reported as leaked|API_KEY_LEAKED/i.test(all)) {
+    return { code: "GEMINI_AUTH", auth: true, status, detail, short: "Gemini blocked this API key because Google reported it as leaked. Create a new key at https://aistudio.google.com/apikey and enter it again." };
+  }
+  if (status === 401 || /API_KEY_INVALID|API_KEY_EXPIRED|API key not valid|API key expired/i.test(all)) {
+    return { code: "GEMINI_AUTH", auth: true, status, detail, short: "Gemini rejected the API key: it is not valid or it has expired." };
+  }
+  if (/SERVICE_DISABLED|has not been used in project|it is disabled|Generative Language API/i.test(all)) {
+    return { code: "GEMINI_API_DISABLED", auth: false, status, detail, short: "The Google project of this API key does not have the Gemini API turned on. Turn on the Generative Language API for that project, or create a new key at https://aistudio.google.com/apikey and enter it again." };
+  }
+  if (/location is not supported|not supported for the API use|country, territory or region/i.test(all)) {
+    return { code: "GEMINI_REGION", auth: false, status, detail, short: "Google does not offer the Gemini API in this country or network region." };
+  }
+  if (/PERMISSION_DENIED|caller does not have permission/i.test(all)) {
+    return { code: "GEMINI_AUTH", auth: true, status, detail, short: "Google denied this API key access. Check that the key is active and that the Gemini API is turned on for its project." };
+  }
+  if (status === 404 || /NOT_FOUND/.test(statusField)) {
+    return { code: "GEMINI_MODEL", auth: false, status, detail, short: "This Gemini model is not available for this API key." };
+  }
+  if (status === 400) {
+    return { code: "GEMINI_BAD_REQUEST", auth: false, status, detail, short: `Gemini refused the request (HTTP 400): ${detail || "bad request"}` };
+  }
+  return { code: "GEMINI_ERROR", auth: false, status, detail, short: `Gemini error (HTTP ${status}).` };
+}
+
 export function createAgent({ store, tools, config, projectRoot, control }) {
   const apiKey = loadGeminiKey(projectRoot);
   const model = config.model || "gemini-3.5-flash-lite";
@@ -132,10 +168,14 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
           thoughtRetry = false;
           continue;
         }
-        if (res.status === 400 || res.status === 401 || res.status === 403) {
-          const why = /API key not valid/i.test(text) ? "The API key is not valid." : "Check GEMINI_API_KEY in jarvis/.env.";
-          const err = new Error(`Gemini rejected the request (${res.status}). ${why}`);
-          err.code = "GEMINI_AUTH";
+        if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
+          const info = geminiErrorInfo(res.status, text);
+          console.log(`[gemini] ${activeModel} HTTP ${res.status} ${info.code}: ${info.detail}`);
+          // A missing model: try the fallback model at once.
+          if (info.code === "GEMINI_MODEL") { lastError = `model ${activeModel} is not available`; break; }
+          const err = new Error(info.short);
+          err.code = info.code;
+          if (info.auth) err.auth = true;
           throw err;
         }
         // Rate limit (429), Google busy (503/500) or network error: wait, then try again.
@@ -465,12 +505,12 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     try {
       return await continueLoop(contents, 0, turnOpts);
     } catch (e) {
-      if (e && e.code === "GEMINI_AUTH") {
+      if (e && e.auth) {
         const fb = await offlineTurn(clean, opts);
         if (fb.actions.length) {
-          return { ...fb, text: `${fb.text}\n\nNote: Gemini rejected the API key, so I used local command mode.` };
+          return { ...fb, text: `${fb.text}\n\nNote: ${e.message} So I used local command mode.` };
         }
-        return { ok: true, text: "Gemini rejected the API key. Put a valid GEMINI_API_KEY in jarvis/.env and restart JARVIS. Simple local commands still work.", actions: [] };
+        return { ok: true, text: `${e.message} Put a valid GEMINI_API_KEY in jarvis/.env and restart JARVIS. Simple local commands still work.`, actions: [] };
       }
       return failureReply(e);
     }

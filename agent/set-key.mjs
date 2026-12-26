@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { geminiErrorInfo } from "./gemini.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.resolve(HERE, "..", ".env");
@@ -62,10 +63,11 @@ async function checkKey(key) {
     return { ok: true };
   }
   const text = await res.text().catch(() => "");
-  if (res.status === 400 || res.status === 401 || res.status === 403) {
-    return { ok: false, error: /API key not valid/i.test(text) ? "Google says this key is not valid." : `Google rejected the key (HTTP ${res.status}).` };
+  if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
+    const info = geminiErrorInfo(res.status, text);
+    console.error(`Google said (HTTP ${res.status}): ${info.detail || "no detail"}`);
+    return { ok: false, error: info.short };
   }
-  if (res.status === 404) return { ok: false, error: `Google does not offer ${MODEL} for this key.` };
   if (res.status === 429) return { ok: true, note: "Google accepted the key but the free quota is busy right now." };
   return { ok: false, error: `Unexpected answer from Google (HTTP ${res.status}).` };
 }
