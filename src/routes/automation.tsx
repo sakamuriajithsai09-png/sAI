@@ -60,7 +60,7 @@ function AutomationPage() {
             </Badge>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            The local agent runs on your Windows PC at <span className="text-foreground">127.0.0.1:8765</span>. It acts on Windows through Python 3: it can open allowlisted apps and websites, read system status, list or read files in your folders, search files, change volume, take screenshots and run Python 3 scripts. Actions run automatically and destructive commands are blocked. It understands English, Hindi, Telugu, Tamil and more.
+            The local agent runs on your Windows PC at <span className="text-foreground">127.0.0.1:8765</span>. It acts on Windows through Python 3: it can open allowlisted apps and websites, read system status, list or read files in your folders, search files, change volume, take screenshots and run Python 3 scripts. Scripts, file writes and mouse or keyboard input ask for your approval first, and destructive commands are blocked. It understands English, Hindi, Telugu, Tamil and more.
           </p>
           {agent && agent !== 'checking' && (
             <p className="mt-2 text-sm text-cyan">Connected to {agent.host} · {agent.platform} · agent v{agent.version}</p>

@@ -37,3 +37,8 @@ agent/agent.config.json
 
 # built JARVIS publish package
 publish/
+
+# secrets and local config
+.env
+.env.*
+!.env.example

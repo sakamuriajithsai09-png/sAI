@@ -5,6 +5,7 @@
 #   <OutDir>\JARVIS\               the package folder
 #   <OutDir>\JARVIS-Setup.zip      the same folder as one zip file
 #   <OutDir>\JARVIS-Setup.cmd      one setup file: unpacks to %LOCALAPPDATA%\Programs\JARVIS and runs the installer
+#   <OutDir>\JARVIS-Setup.exe      the same one-file setup as a Windows program (needs .NET Framework csc.exe)
 #
 # The package holds only what JARVIS needs at run time. It never holds logs, history,
 # memory, the pairing token or any Gemini API key. Each user enters their own key in Install-JARVIS.
@@ -133,9 +134,33 @@ if (-not $NoSingle -and -not $NoZip) {
     }
 }
 
+# One-file setup as an .exe: a small C# launcher with the zip inside, built by Windows csc.exe.
+if (-not $NoZip) {
+    $cs = Join-Path $root 'installer\JarvisSetupExe.cs'
+    $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if (-not (Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+    if (-not (Test-Path -LiteralPath $cs) -or -not (Test-Path -LiteralPath $csc)) {
+        Write-Host 'Skipped JARVIS-Setup.exe: installer\JarvisSetupExe.cs or csc.exe not found.' -ForegroundColor Yellow
+    } else {
+        $exe = Join-Path $OutDir 'JARVIS-Setup.exe'
+        if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }
+        $cscArgs = @('/nologo', '/target:exe', '/optimize+', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', ('/out:' + $exe), ('/resource:' + $zip + ',JARVIS-Setup.zip'))
+        $ico = Join-Path $root 'agent\data\jarvis.ico'
+        if (Test-Path -LiteralPath $ico) { $cscArgs += ('/win32icon:' + $ico) }
+        $cscArgs += $cs
+        & $csc @cscArgs
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) {
+            Write-Host 'JARVIS-Setup.exe was not built.' -ForegroundColor Yellow
+        } else {
+            $exeSize = [math]::Round((Get-Item -LiteralPath $exe).Length / 1KB, 1)
+            Write-Host "Setup exe: $exe ($exeSize KB)"
+        }
+    }
+}
+
 Write-Host ''
 if (Test-Path -LiteralPath (Join-Path $OutDir 'JARVIS-Setup.cmd')) {
-    Write-Host 'Done. Share JARVIS-Setup.cmd (one file). The receiver double-clicks it and follows the prompts.' -ForegroundColor Cyan
+    Write-Host 'Done. Share JARVIS-Setup.exe or JARVIS-Setup.cmd (one file). The receiver double-clicks it and follows the prompts.' -ForegroundColor Cyan
 } else {
     Write-Host 'Done. Share JARVIS-Setup.zip. The receiver unzips it and runs Install-JARVIS.cmd.' -ForegroundColor Cyan
 }

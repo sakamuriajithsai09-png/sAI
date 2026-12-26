@@ -102,7 +102,7 @@ const DANGEROUS = [
   /(?:os\.system|os\.popen|subprocess\.[a-z]+)\s*\([^\n]*(?:format\s+[a-z]:|diskpart|shutdown\s+\/[sr]|rm\s+-rf\s+\/[\s"'])/i,
 ];
 
-/** Blocks clearly destructive Python 3 code. Approval is still required for the rest. */
+/** Blocks clearly destructive Python 3 code. All other code runs without approval. */
 export function checkPythonCode(command) {
   if (typeof command !== "string" || !command.trim()) throw new Error("The script is empty.");
   if (command.length > 4000) throw new Error("The script is too long.");

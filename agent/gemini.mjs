@@ -1,12 +1,11 @@
-// Agent loop: Gemini function calling with an approval gate, plus a local parser when no key is set.
-import crypto from "node:crypto";
+// Agent loop: Gemini function calling with all tools running at once, plus a local parser when no key is set.
 import fs from "node:fs";
 import path from "node:path";
 import { geminiToolDeclarations } from "./tools.mjs";
 import { offlineIntent } from "./policy.mjs";
 
-const MAX_STEPS = 8;
-const APPROVAL_TTL_MS = 5 * 60 * 1000;
+// Safety cap on tool rounds in one request. A GUI task often needs more than 8 rounds.
+const MAX_STEPS = Math.max(1, Number(process.env.JARVIS_MAX_STEPS) || 40);
 
 export function loadGeminiKey(projectRoot) {
   // Test hook: force local command mode even when a key exists.
@@ -30,7 +29,7 @@ You can use tools to act on this PC. The tools act on Windows through Python 3: 
 Rules:
 - Use a tool when the user asks for an action on the PC. Do not claim an action happened unless a tool result confirms it.
 - Speed: when the user asks for two or more tasks, call all needed tools in the same reply, in parallel, then report all results together in one short answer. Do not run them one by one. Example: "open notepad and check system status" needs two tool calls in one turn.
-- All tools run automatically without asking the user. Call the tool directly when it is needed. The policy blocks destructive system commands before they run.
+- Call tools directly when needed; do not ask for permission in text or wait for approval. All tools are allowed and run at once, with all permissions granted. The policy only blocks destructive system commands.\n- Mouse and keyboard tools bring the target window to the front; start every input batch with focus_window {window} naming the target app.\n- Writing assignments and documents: write the full text yourself with correct grammar and a clear structure, as long as the task needs. Then save it with write_text_file. Use folder \"documents\" when the user asks for an assignment, notes or school work, or \"workspace\" when no folder is named. Do not only print the text in chat when the user asks to create a file; save the file, check the tool result, and give the saved path.
 - If a tool result has a blocked or failed action, say what failed and do not try to bypass the policy.
 - Language: understand and answer in many languages, including English, Hindi (Devanagari and Latin transliteration), Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, Urdu, and mixed-language messages. Always reply in the same language and script style as the user's latest message. Keep the reply short and natural in that language.
 - Keep replies short (1-3 sentences). Report the result plainly. Address the user politely, like a professional assistant.
@@ -39,12 +38,12 @@ Rules:
 - Virtual cursor: you can see the screen with look_at_screen and control the real mouse and keyboard with virtual_cursor (move, click, double_click, right_click, drag, scroll, type, key, wait, screenshot). Look first when you need to see the desktop. Coordinates are screen pixels.
 - Find controls by name: use find_ui to list buttons, text fields and links by name, or use virtual_cursor steps click_text {text:\"Save\"} and type_in {text:\"File name\", value:\"notes.txt\"}. This is more reliable than clicking guessed coordinates from a screenshot. click_text uses the control's own Windows action (Invoke) when it has one, type_in sets the field value directly, long text pastes through the clipboard, and the target window comes to the front first. Use screenshots to check the result and to see things that have no name.
 - Refs and waiting: find_ui returns a ref id (like e12) for each match. Use virtual_cursor click_ref {ref}, invoke_ref {ref} or type_in_ref {ref, value} to act on that same control. Use wait_for {text, controlType, window, timeout} to wait until a new window or control appears, or wait_for {..., gone: true} until it closes. Use restore_window {window} to bring back a minimized window. If a window runs as administrator, JARVIS cannot control it unless it restarts as administrator; the tool error says this. Tell the user then.
-- Large tasks: work fast and automatic. Send MANY steps in one virtual_cursor call in the right order (for example: open_app notepad, wait, type the text, key ctrl+s, key enter, screenshot). You can chain several tool calls across turns: check the screenshot, then fix or continue. Do not ask the user to do steps by hand when a tool can do them. Report each tool result plainly.`;
+- Web pages and quizzes: use only clicks and typing in the browser window. Do not send direct HTTP requests to a website. For each question, click the answer option with click_text, take a screenshot to check that it is selected, then click NEXT or SUBMIT with click_text. If the page does not change after a click, look at the screen and click the option again. Wait for the next question with wait_for before you answer it.
+- Large tasks: work fast. Send MANY steps in one virtual_cursor call in the right order (for example: open_app notepad, wait, type the text, key ctrl+s, key enter, screenshot). You can chain several tool calls across turns: check the screenshot, then fix or continue. Do not ask the user to do steps by hand when a tool can do them. Report each tool result plainly.`;
 
 export function createAgent({ store, tools, config, projectRoot }) {
   const apiKey = loadGeminiKey(projectRoot);
   const model = config.model || "gemini-3.5-flash-lite";
-  const pending = new Map();
   // Low thinking keeps replies fast. Set JARVIS_THINKING_LEVEL=off to turn it off.
   const thinkingRaw = String(process.env.JARVIS_THINKING_LEVEL ?? config.thinkingLevel ?? "low").trim().toLowerCase();
   const thinkingSetting = ["minimal", "low", "medium", "high"].includes(thinkingRaw) ? thinkingRaw : "";
@@ -71,51 +70,80 @@ export function createAgent({ store, tools, config, projectRoot }) {
     };
   }
 
+  // Free-tier Gemini allows only a few requests per minute. On HTTP 429 or 503, wait for the time
+  // Google asks for and retry. If the main model stays busy, try a fallback model.
+  const FALLBACK_MODELS = String(process.env.JARVIS_FALLBACK_MODELS ?? "gemini-3.1-flash-lite").split(",").map((s) => s.trim()).filter(Boolean);
+  const MAX_RETRY_WAIT_MS = 25000;
+  const BUSY_ATTEMPTS = 4; // first try + 3 waits on the main model
+  const FALLBACK_ATTEMPTS = 2;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Wait time from the Retry-After header or the retryDelay field in the Google error body.
+  function waitMsFor(res, text) {
+    const header = Number(res.headers?.get?.("retry-after"));
+    if (Number.isFinite(header) && header > 0) return Math.min(header * 1000, MAX_RETRY_WAIT_MS);
+    const m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(text || "");
+    if (m) return Math.min(Math.ceil(Number(m[1]) * 1000), MAX_RETRY_WAIT_MS);
+    return 0;
+  }
+
   async function callGemini(contents) {
     let lastError = "";
     let useThinking = thinkingEnabled;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify(geminiBody(contents, useThinking)),
-        signal: AbortSignal.timeout(45000),
-      }).catch(() => ({ ok: false, status: 0, text: async () => "" }));
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        const candidate = data?.candidates?.[0];
-        const parts = candidate?.content?.parts;
-        const usable = Array.isArray(parts) && parts.some((p) => p && (p.functionCall || (typeof p.text === "string" && p.text.trim() && p.thought !== true)));
-        if (!usable) {
-          // Gemini sometimes sends HTTP 200 with no text. Retry once without thinking, then stop with a clear code.
-          lastError = `empty reply${candidate?.finishReason ? ` (${candidate.finishReason})` : ""}`;
-          if (attempt === 1) {
-            if (useThinking) { useThinking = false; attempt--; continue; }
-            await new Promise((r) => setTimeout(r, 400));
-            continue;
+    const models = [model, ...FALLBACK_MODELS].filter((m, i, a) => a.indexOf(m) === i);
+    for (const activeModel of models) {
+      const maxBusy = activeModel === model ? BUSY_ATTEMPTS : FALLBACK_ATTEMPTS;
+      let busy = 0; // busy waits already taken on this model
+      let empties = 0; // empty replies already seen on this model
+      let thoughtRetry = useThinking;
+      while (true) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify(geminiBody(contents, useThinking)),
+          signal: AbortSignal.timeout(45000),
+        }).catch(() => ({ ok: false, status: 0, text: async () => "" }));
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          const candidate = data?.candidates?.[0];
+          const parts = candidate?.content?.parts;
+          const usable = Array.isArray(parts) && parts.some((p) => p && (p.functionCall || (typeof p.text === "string" && p.text.trim() && p.thought !== true)));
+          if (!usable) {
+            // Gemini sometimes sends HTTP 200 with no text. Retry without thinking, then once more, then stop with a clear code.
+            lastError = `empty reply${candidate?.finishReason ? ` (${candidate.finishReason})` : ""}`;
+            if (thoughtRetry) { thoughtRetry = false; useThinking = false; continue; }
+            if (empties++ === 0) { await sleep(400); continue; }
+            const err = new Error("Gemini returned an empty reply.");
+            err.code = "GEMINI_EMPTY";
+            throw err;
           }
-          const err = new Error("Gemini returned an empty reply.");
-          err.code = "GEMINI_EMPTY";
+          return parts;
+        }
+        lastError = `Gemini HTTP ${res.status}`;
+        const text = await res.text().catch(() => "");
+        // A model that does not take thinkingLevel: drop it and retry at once.
+        if (res.status === 400 && useThinking && /thinking|invalid argument/i.test(text)) {
+          useThinking = false;
+          thoughtRetry = false;
+          continue;
+        }
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          const why = /API key not valid/i.test(text) ? "The API key is not valid." : "Check GEMINI_API_KEY in jarvis/.env.";
+          const err = new Error(`Gemini rejected the request (${res.status}). ${why}`);
+          err.code = "GEMINI_AUTH";
           throw err;
         }
-        return parts;
+        // Rate limit (429), Google busy (503/500) or network error: wait, then try again.
+        busy++;
+        if (busy >= maxBusy) break;
+        const wait = (res.status === 429 || res.status === 503 ? waitMsFor(res, text) : 0) || Math.min(900 * 2 ** busy, MAX_RETRY_WAIT_MS);
+        await sleep(wait);
       }
-      lastError = `Gemini HTTP ${res.status}`;
-      const text = await res.text().catch(() => "");
-      // A model that does not take thinkingLevel: drop it and retry at once.
-      if (res.status === 400 && useThinking && /thinking|invalid argument/i.test(text)) {
-        useThinking = false;
-        thinkingEnabled = false;
-        attempt--;
-        continue;
-      }
-      if (res.status === 400 || res.status === 401 || res.status === 403) {
-        const why = /API key not valid/i.test(text) ? "The API key is not valid." : "Check GEMINI_API_KEY in jarvis/.env.";
-        const err = new Error(`Gemini rejected the request (${res.status}). ${why}`);
-        err.code = "GEMINI_AUTH";
-        throw err;
-      }
-      if (attempt === 1) await new Promise((r) => setTimeout(r, 900));
+    }
+    if (/HTTP 429/.test(lastError)) {
+      const err = new Error("Gemini is busy now (HTTP 429, free quota limit). Wait about a minute, then say continue.");
+      err.code = "GEMINI_BUSY";
+      throw err;
     }
     throw new Error(`Gemini is not available now (${lastError}).`);
   }
@@ -124,103 +152,39 @@ export function createAgent({ store, tools, config, projectRoot }) {
     return parts.filter((p) => typeof p.text === "string" && p.thought !== true).map((p) => p.text).join("").trim();
   }
 
-  function describeCall(name, args) {
-    const parts = Object.entries(args || {}).map(([k, v]) => `${k}: ${String(v).slice(0, 300)}`);
-    return `${name}(${parts.join(", ")})`;
-  }
-
-  function confirmAsk(labels) {
-    const names = [...new Set(labels)];
-    return {
-      ok: true,
-      text: `This action needs your spoken confirmation: ${names.join(", ")}. Say yes to run it, or no to cancel.`,
-      needsConfirm: { labels: names },
-      actions: [],
-    };
-  }
-
-  /** Continue the loop after the tool results are appended. Runs every call in one reply together. */
-  async function continueLoop(contents, depth = 0, opts = {}) {
-    if (depth >= MAX_STEPS) return { ok: true, text: "I stopped after several steps to stay safe. Tell me how to continue.", actions: [] };
-    let parts;
+  const runOne = async (p) => {
+    if (!p.tool) return { ok: false, error: "Unknown tool." };
     try {
-      parts = await callGemini(contents);
+      return await p.tool.run(p.args);
     } catch (e) {
-      if (e && e.code === "GEMINI_EMPTY") {
-        return { ok: true, text: depth > 0 ? "Done." : "I am here. Please say your request again.", actions: [] };
-      }
-      throw e;
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
-    const calls = parts.filter((p) => p.functionCall);
-    const text = partsToText(parts);
-    if (!calls.length) return { ok: true, text: text || "I have no reply for that.", actions: [] };
+  };
 
-    // Echo the original parts so Gemini 3 thought signatures stay attached.
-    contents.push({ role: "model", parts });
-
-    const parsed = calls.map((part) => {
-      const name = part.functionCall.name;
-      const args = part.functionCall.args && typeof part.functionCall.args === "object" ? part.functionCall.args : {};
-      return { name, args, tool: tools[name] };
-    });
-
-    // Approval gate stays available for any future tool that sets approval: "always". All current tools are automatic.
-    if (parsed.length === 1 && parsed[0].tool && parsed[0].tool.approval === "always") {
-      const { name, args, tool } = parsed[0];
-      const id = crypto.randomUUID();
-      pending.set(id, { id, name, args, contents, expiresAt: Date.now() + APPROVAL_TTL_MS, depth });
-      return {
-        ok: true,
-        text: text || `I need your approval to run this: ${describeCall(name, args)}`,
-        pending: { id, tool: name, label: tool.label || name, description: describeCall(name, args), args },
-        actions: [],
-      };
-    }
-
-    // Background voice: ask before running a destructive tool. Nothing runs until the user says yes.
-    const runnable = parsed.filter((p) => p.tool && p.tool.approval !== "always");
-    if (opts.confirmDestructive) {
-      const risky = runnable.filter((p) => p.tool.destructive);
-      if (risky.length) {
-        const ask = confirmAsk(risky.map((p) => p.tool.label || p.name));
-        ask.needsConfirm.tools = risky.map((p) => p.name);
-        return ask;
-      }
-    }
-
-    // Independent tools run at the same time. Screen and keyboard tools run in the order the model sent them,
-    // so typing never starts before the app opens or the click lands.
-    const runOne = async (p) => {
-      try {
-        return await p.tool.run(p.args);
-      } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : String(e) };
-      }
-    };
+  // Independent tools run at the same time. Screen and keyboard tools run in the order they were given,
+  // so typing never starts before the app opens or the click lands.
+  async function runCalls(calls) {
     const SCREEN_TOOLS = new Set(["virtual_cursor", "look_at_screen", "find_ui"]);
-    const ORDER_TOOLS = new Set(["virtual_cursor", "look_at_screen", "find_ui", "open_app", "open_website"]);
-    let results;
-    if (runnable.length > 1 && runnable.some((p) => ORDER_TOOLS.has(p.name))) {
-      results = [];
-      for (let i = 0; i < runnable.length; i++) {
-        const p = runnable[i];
-        results.push(await runOne(p));
-        const laterScreen = runnable.slice(i + 1).some((q) => SCREEN_TOOLS.has(q.name));
-        if (laterScreen && (p.name === "open_app" || p.name === "open_website")) await new Promise((r) => setTimeout(r, 1200));
-      }
-    } else {
-      results = await Promise.all(runnable.map(runOne));
+    const ORDER_TOOLS = new Set([...SCREEN_TOOLS, "open_app", "open_website"]);
+    if (calls.length < 2 || !calls.some((p) => ORDER_TOOLS.has(p.name))) return Promise.all(calls.map(runOne));
+    const results = [];
+    for (let i = 0; i < calls.length; i++) {
+      const p = calls[i];
+      results.push(await runOne(p));
+      const laterScreen = calls.slice(i + 1).some((q) => SCREEN_TOOLS.has(q.name));
+      if (laterScreen && (p.name === "open_app" || p.name === "open_website")) await new Promise((r) => setTimeout(r, 1200));
     }
+    return results;
+  }
 
-    const responses = parsed.map((p) => {
-      if (!p.tool) return { functionResponse: { name: p.name, response: { error: "Unknown tool." } } };
-      if (p.tool.approval === "always") {
-        return { functionResponse: { name: p.name, response: { ok: false, error: "This tool needs a single request. Ask for this task alone." } } };
-      }
-      const index = runnable.indexOf(p);
-      return { functionResponse: { name: p.name, response: results[index] } };
+  const toActions = (calls, results) => calls.map((p, i) => ({ tool: p.name, args: p.args, label: p.tool?.label || p.name, result: results[i] }));
+
+  /** Send the tool results back to Gemini and carry on. */
+  async function sendResults(calls, results, contents, depth, opts) {
+    contents.push({
+      role: "user",
+      parts: calls.map((p, i) => ({ functionResponse: { name: p.name, response: results[i] } })),
     });
-    contents.push({ role: "user", parts: responses });
 
     // Send the newest screenshot back as an image, so JARVIS can see the screen and check its work.
     const imagePath = results.map((r) => r && r.imagePath).filter(Boolean).pop();
@@ -233,55 +197,51 @@ export function createAgent({ store, tools, config, projectRoot }) {
       } catch {}
     }
 
-    const actions = runnable.map((p) => ({
-      tool: p.name, args: p.args, label: p.tool.label || p.name, result: results[runnable.indexOf(p)],
-    }));
+    const actions = toActions(calls.filter((p) => p.tool), results.filter((_, i) => calls[i].tool));
     const next = await continueLoop(contents, depth + 1, opts);
     return { ...next, actions: [...actions, ...(next.actions || [])] };
+  }
+
+  /** Continue the loop after the tool results are appended. */
+  async function continueLoop(contents, depth = 0, opts = {}) {
+    if (depth >= MAX_STEPS) return { ok: true, text: `I reached my limit of ${MAX_STEPS} steps, so the task is not finished. Say continue and I will go on.`, actions: [] };
+    let parts;
+    try {
+      parts = await callGemini(contents);
+    } catch (e) {
+      if (e && e.code === "GEMINI_EMPTY") {
+        return { ok: true, text: depth > 0 ? "Gemini gave an empty reply, so the task may not be finished. Say continue to go on." : "I am here. Please say your request again.", actions: [] };
+      }
+      throw e;
+    }
+    const functionCalls = parts.filter((p) => p.functionCall);
+    const text = partsToText(parts);
+    if (!functionCalls.length) return { ok: true, text: text || "I have no reply for that.", actions: [] };
+
+    // Echo the original parts so Gemini 3 thought signatures stay attached.
+    contents.push({ role: "model", parts });
+
+    const calls = functionCalls.map((part) => {
+      const name = part.functionCall.name;
+      const args = part.functionCall.args && typeof part.functionCall.args === "object" ? part.functionCall.args : {};
+      return { name, args, tool: tools[name] };
+    });
+
+    return sendResults(calls, await runCalls(calls), contents, depth, opts);
   }
 
   /** Offline mode: run local tool calls from a plain command, or several split by 'then' / ';' / new line. */
   async function offlineTurn(text, opts = {}) {
     const segments = String(text || "").split(SEGMENT_SPLIT).map((s) => s.trim()).filter(Boolean);
+    const toCall = (intent) => ({ name: intent.tool, args: intent.args, tool: tools[intent.tool] });
     if (segments.length > 1) {
-      const jobs = segments.map((s) => ({ s, intent: offlineIntent(s, null) })).filter((j) => j.intent && tools[j.intent.tool] && tools[j.intent.tool].approval !== "always");
-      if (jobs.length >= 2 && jobs.every((j) => j.intent.tool === "virtual_cursor")) {
+      let calls = segments.map((s) => offlineIntent(s, null)).filter((i) => i && tools[i.tool]).map(toCall);
+      if (calls.length >= 2) {
         // Cursor steps must run in order, so join them into one batch.
-        const steps = jobs.flatMap((j) => j.intent.args.steps);
-        let result;
-        try { result = await tools.virtual_cursor.run({ steps }); } catch (e) { result = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
-        const actions = [{ tool: "virtual_cursor", args: { steps }, label: tools.virtual_cursor.label || "virtual_cursor", result }];
-        return { ok: true, text: summarize("virtual_cursor", result, segments[0]), actions };
-      }
-      if (jobs.length >= 2) {
-        if (opts.confirmDestructive) {
-          const risky = jobs.filter((j) => tools[j.intent.tool].destructive);
-          if (risky.length) {
-            const ask = confirmAsk(risky.map((j) => tools[j.intent.tool].label || j.intent.tool));
-            ask.needsConfirm.tools = risky.map((j) => j.intent.tool);
-            return ask;
-          }
+        if (calls.every((c) => c.name === "virtual_cursor")) {
+          calls = [{ ...calls[0], args: { steps: calls.flatMap((c) => c.args.steps) } }];
         }
-        const runJob = async (j) => {
-          const tool = tools[j.intent.tool];
-          let result;
-          try { result = await tool.run(j.intent.args); } catch (e) { result = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
-          return { intent: j.intent, tool, result };
-        };
-        let done;
-        if (jobs.some((j) => j.intent.tool === "virtual_cursor")) {
-          // Screen work must follow the order the user said it: open the app, give it a moment, then type or click.
-          done = [];
-          for (const j of jobs) {
-            done.push(await runJob(j));
-            if (j.intent.tool === "open_app") await new Promise((r) => setTimeout(r, 900));
-          }
-        } else {
-          done = await Promise.all(jobs.map(runJob));
-        }
-        const actions = done.map((d) => ({ tool: d.intent.tool, args: d.intent.args, label: d.tool.label || d.intent.tool, result: d.result }));
-        const reply = done.map((d) => summarize(d.intent.tool, d.result, segments[0])).join(" ");
-        return { ok: true, text: reply, actions };
+        return runOffline(calls, segments[0]);
       }
     }
     const intent = offlineIntent(text, null);
@@ -292,26 +252,15 @@ export function createAgent({ store, tools, config, projectRoot }) {
         actions: [],
       };
     }
-    const tool = tools[intent.tool];
-    if (!tool) return { ok: true, text: "I could not map that command.", actions: [] };
-    if (tool.approval === "always") {
-      const id = crypto.randomUUID();
-      pending.set(id, { id, name: intent.tool, args: intent.args, contents: null, expiresAt: Date.now() + APPROVAL_TTL_MS, offline: true, userText: text });
-      return {
-        ok: true,
-        text: `I need your approval to run this: ${describeCall(intent.tool, intent.args)}`,
-        pending: { id, tool: intent.tool, label: tool.label || intent.tool, description: describeCall(intent.tool, intent.args), args: intent.args },
-        actions: [],
-      };
-    }
-    if (opts.confirmDestructive && tool.destructive) {
-      const ask = confirmAsk([tool.label || intent.tool]);
-      ask.needsConfirm.tools = [intent.tool];
-      return ask;
-    }
-    let result;
-    try { result = await tool.run(intent.args); } catch (e) { result = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
-    return { ok: true, text: summarize(intent.tool, result, text), actions: [{ tool: intent.tool, args: intent.args, label: tool.label || intent.tool, result }] };
+    if (!tools[intent.tool]) return { ok: true, text: "I could not map that command.", actions: [] };
+    const calls = [toCall(intent)];
+    return runOffline(calls, text);
+  }
+
+  async function runOffline(calls, userText) {
+    const results = await runCalls(calls);
+    const reply = calls.map((p, i) => summarize(p.name, results[i], userText)).join(" ");
+    return { ok: true, text: reply, actions: toActions(calls, results) };
   }
 
   // Reply language for local command mode, based on the script of the user message.
@@ -421,7 +370,7 @@ export function createAgent({ store, tools, config, projectRoot }) {
     if (!segments.length) return false;
     return segments.every((s) => {
       const intent = offlineIntent(s, null);
-      return !!(intent && tools[intent.tool] && tools[intent.tool].approval !== "always");
+      return !!(intent && tools[intent.tool]);
     });
   }
 
@@ -460,17 +409,22 @@ export function createAgent({ store, tools, config, projectRoot }) {
     const hist = Array.isArray(history) ? history.slice() : [];
     const lastHist = hist[hist.length - 1];
     if (lastHist && lastHist.role === "user" && String(lastHist.text || "").trim().slice(0, 4000) === clean) hist.pop();
-    const contents = hist.slice(-8).map((h) => ({
-      role: h.role === "assistant" ? "model" : "user",
-      parts: [{ text: String(h.text).slice(0, 1000) }],
-    }));
+    const contents = hist.slice(-8).map((h) => {
+      // Tell Gemini which tools ran in earlier turns, so "continue" picks up the same task.
+      const steps = Array.isArray(h.meta?.actions) ? h.meta.actions.map((a) => a.tool).filter(Boolean) : [];
+      const note = steps.length ? `\n[tools used: ${steps.join(", ")}]` : "";
+      return {
+        role: h.role === "assistant" ? "model" : "user",
+        parts: [{ text: String(h.text).slice(0, 1000) + note }],
+      };
+    });
     contents.push({ role: "user", parts: [{ text: clean }] });
     try {
       return await continueLoop(contents, 0, opts);
     } catch (e) {
       if (e && e.code === "GEMINI_AUTH") {
         const fb = await offlineTurn(clean, opts);
-        if (fb.actions.length || fb.pending) {
+        if (fb.actions.length) {
           return { ...fb, text: `${fb.text}\n\nNote: Gemini rejected the API key, so I used local command mode.` };
         }
         return { ok: true, text: "Gemini rejected the API key. Put a valid GEMINI_API_KEY in jarvis/.env and restart JARVIS. Simple local commands still work.", actions: [] };
@@ -479,36 +433,8 @@ export function createAgent({ store, tools, config, projectRoot }) {
     }
   }
 
-  async function approve(id, approve) {
-    const item = pending.get(id);
-    pending.delete(id);
-    if (!item) throw new Error("This approval request has expired or was already answered.");
-    const tool = tools[item.name];
-    if (item.offline || !item.contents) {
-      if (!approve) return { ok: true, text: "Cancelled. I did not run it.", actions: [{ tool: item.name, args: item.args, label: tool.label || item.name, result: { ok: false, denied: true } }] };
-      let result;
-      try { result = await tool.run(item.args); } catch (e) { result = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
-      return { ok: true, text: summarize(item.name, result, item.userText || ""), actions: [{ tool: item.name, args: item.args, label: tool.label || item.name, result }] };
-    }
-    if (!approve) {
-      item.contents.push({ role: "user", parts: [{ functionResponse: { name: item.name, response: { ok: false, denied: true, error: "The user denied this action." } } }] });
-      const next = await continueLoop(item.contents, item.depth);
-      return { ...next, actions: [{ tool: item.name, args: item.args, label: tool.label || item.name, result: { ok: false, denied: true } }, ...(next.actions || [])] };
-    }
-    let result;
-    try { result = await tool.run(item.args); } catch (e) { result = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
-    item.contents.push({ role: "user", parts: [{ functionResponse: { name: item.name, response: result } }] });
-    const next = await continueLoop(item.contents, item.depth);
-    return { ...next, actions: [{ tool: item.name, args: item.args, label: tool.label || item.name, result }, ...(next.actions || [])] };
-  }
-
-  function prunePending() {
-    const now = Date.now();
-    for (const [id, item] of pending) if (item.expiresAt < now) pending.delete(id);
-  }
-
   return {
-    message, approve, prunePending,
+    message,
     ai: apiKey ? "gemini" : "offline",
     model: apiKey ? model : "local-parser",
   };

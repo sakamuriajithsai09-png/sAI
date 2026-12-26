@@ -25,9 +25,10 @@ function build(n: number) {
   const k = new Float32Array(n);
   const sz = new Float32Array(n);
   const put = (s: number, i: number, x: number, y: number, z: number) => {
-    shapes[s][i * 3] = x;
-    shapes[s][i * 3 + 1] = y;
-    shapes[s][i * 3 + 2] = z;
+    const shape = shapes[s]!;
+    shape[i * 3] = x;
+    shape[i * 3 + 1] = y;
+    shape[i * 3 + 2] = z;
   };
   const dir = () => {
     const z = r() * 2 - 1;
@@ -38,7 +39,7 @@ function build(n: number) {
   for (let i = 0; i < n; i++) {
     const d = dir();
     const orbR = i % 6 === 0 ? 0.46 * Math.cbrt(r()) : 0.5 + g() * 0.012;
-    put(0, i, d[0] * orbR, d[1] * orbR, d[2] * orbR);
+    put(0, i, d[0]! * orbR, d[1]! * orbR, d[2]! * orbR);
 
     let gr: number, th: number, gy: number;
     if (r() < 0.2) {
@@ -56,20 +57,20 @@ function build(n: number) {
     const b = dir();
     let x: number, y: number, z: number;
     if (u < 0.68) {
-      const f = 1 + (0.07 * (Math.sin(b[0] * 11 + b[2] * 3) + Math.sin(b[1] * 13 - b[0] * 4) + Math.sin(b[2] * 10 + b[1] * 5))) / 3;
-      x = b[0] * 0.95 * f;
-      y = 0.08 + b[1] * 0.68 * f;
-      z = b[2] * 0.74 * f;
+      const f = 1 + (0.07 * (Math.sin(b[0]! * 11 + b[2]! * 3) + Math.sin(b[1]! * 13 - b[0]! * 4) + Math.sin(b[2]! * 10 + b[1]! * 5))) / 3;
+      x = b[0]! * 0.95 * f;
+      y = 0.08 + b[1]! * 0.68 * f;
+      z = b[2]! * 0.74 * f;
       if (y < -0.28) y = -0.28 + (y + 0.28) * 0.3;
       z += Math.sign(z) * 0.035;
     } else if (u < 0.8) {
-      x = 0.18 + b[0] * 0.5;
-      y = -0.36 + b[1] * 0.26;
-      z = (r() < 0.5 ? -1 : 1) * 0.42 + b[2] * 0.28;
+      x = 0.18 + b[0]! * 0.5;
+      y = -0.36 + b[1]! * 0.26;
+      z = (r() < 0.5 ? -1 : 1) * 0.42 + b[2]! * 0.28;
     } else if (u < 0.94) {
-      x = -0.62 + b[0] * 0.36;
-      y = -0.5 + b[1] * 0.24;
-      z = b[2] * 0.5;
+      x = -0.62 + b[0]! * 0.36;
+      y = -0.5 + b[1]! * 0.24;
+      z = b[2]! * 0.5;
     } else {
       const a = r() * TAU;
       x = -0.1 + Math.cos(a) * 0.09;
@@ -88,7 +89,7 @@ function makeSprites() {
     const c = document.createElement("canvas");
     c.width = c.height = 64;
     const x = c.getContext("2d")!;
-    const col = b === 16 ? RED : MINT.map((m, j) => Math.round(m + (VIOLET[j] - m) * (b / 15)));
+    const col = b === 16 ? RED : MINT.map((m, j) => Math.round(m + (VIOLET[j]! - m) * (b / 15)));
     const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
     g.addColorStop(0, "rgba(255,255,255,1)");
     g.addColorStop(0.18, `rgba(${col},0.85)`);
@@ -119,7 +120,7 @@ export function Orb({
   level?: number;
   size?: number;
   className?: string;
-  onActivate?: () => void;
+  onActivate?: (() => void) | undefined;
 }) {
   const cvRef = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef(state);
@@ -134,17 +135,17 @@ export function Orb({
     const rm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const n = window.innerWidth < 640 ? 2600 : 4200;
     const { shapes, k, sz } = build(n);
-    const pos = new Float32Array(shapes[0]);
+    const pos = new Float32Array(shapes[0]!);
     const vel = new Float32Array(n * 3);
     const sx = new Float32Array(n);
     const sy = new Float32Array(n);
     const sprites = makeSprites();
     const links: [number, number][] = [];
-    const B = shapes[2];
+    const B = shapes[2]!;
     for (let j = 0; links.length < 16 && j < 600; j++) {
       const a = (Math.random() * n) | 0;
       const b = (Math.random() * n) | 0;
-      const dd = Math.hypot(B[a * 3] - B[b * 3], B[a * 3 + 1] - B[b * 3 + 1], B[a * 3 + 2] - B[b * 3 + 2]);
+      const dd = Math.hypot(B[a * 3]! - B[b * 3]!, B[a * 3 + 1]! - B[b * 3 + 1]!, B[a * 3 + 2]! - B[b * 3 + 2]!);
       if (dd > 0.35 && dd < 0.7) links.push([a, b]);
     }
     const ptr = { x: 0, y: 0, ex: 0, ey: 0, px: -9999, py: -9999 };
@@ -197,13 +198,13 @@ export function Orb({
       }
       if (shape !== prevShape && prevShape >= 0 && !rm) {
         for (let i = 0; i < n; i++) {
-          const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+          const x = pos[i * 3]!, y = pos[i * 3 + 1]!, z = pos[i * 3 + 2]!;
           const l = Math.hypot(x, y, z) + 0.001;
           if (shape === 1) {
-            const m = 0.9 + sz[i] * 1.6;
-            vel[i * 3] += (x / l) * m; vel[i * 3 + 1] += (y / l) * m; vel[i * 3 + 2] += (z / l) * m;
+            const m = 0.9 + sz[i]! * 1.6;
+            vel[i * 3]! += (x / l) * m; vel[i * 3 + 1]! += (y / l) * m; vel[i * 3 + 2]! += (z / l) * m;
           } else if (shape === 2) {
-            vel[i * 3] += z * 1.1; vel[i * 3 + 2] -= x * 1.1;
+            vel[i * 3]! += z * 1.1; vel[i * 3 + 2]! -= x * 1.1;
           }
         }
       }
@@ -212,10 +213,10 @@ export function Orb({
       const env = st === "speaking" ? 0.2 + 0.8 * Math.abs(Math.sin(t * 5.7) * Math.sin(t * 2.3 + 1.2)) : 0;
       const sc = shape === 0 ? 1 + 0.035 * Math.sin(t * 1.4) + env * 0.04 : shape === 1 ? 1 + level * 0.14 : 1;
       const damp = Math.exp(-4.2 * dt);
-      const S = shapes[shape];
+      const S = shapes[shape]!;
       for (let i = 0; i < n; i++) {
         const i3 = i * 3;
-        let x = S[i3], y = S[i3 + 1], z = S[i3 + 2];
+        let x = S[i3]!, y = S[i3 + 1]!, z = S[i3 + 2]!;
         if (shape === 1) {
           const a = t * (Math.hypot(x, z) < 0.2 ? 0.5 : 0.2);
           const c = Math.cos(a), s = Math.sin(a);
@@ -228,11 +229,11 @@ export function Orb({
           x *= f; y *= f; z *= f;
         }
         if (st === "error") { x += (Math.random() - 0.5) * 0.06; y += (Math.random() - 0.5) * 0.06; }
-        vel[i3] += (x - pos[i3]) * k[i] * dt;
-        vel[i3 + 1] += (y - pos[i3 + 1]) * k[i] * dt;
-        vel[i3 + 2] += (z - pos[i3 + 2]) * k[i] * dt;
-        vel[i3] *= damp; vel[i3 + 1] *= damp; vel[i3 + 2] *= damp;
-        pos[i3] += vel[i3] * dt; pos[i3 + 1] += vel[i3 + 1] * dt; pos[i3 + 2] += vel[i3 + 2] * dt;
+        vel[i3]! += (x - pos[i3]!) * k[i]! * dt;
+        vel[i3 + 1]! += (y - pos[i3 + 1]!) * k[i]! * dt;
+        vel[i3 + 2]! += (z - pos[i3 + 2]!) * k[i]! * dt;
+        vel[i3]! *= damp; vel[i3 + 1]! *= damp; vel[i3 + 2]! *= damp;
+        pos[i3]! += vel[i3]! * dt; pos[i3 + 1]! += vel[i3 + 1]! * dt; pos[i3 + 2]! += vel[i3 + 2]! * dt;
       }
 
       ptr.ex += (ptr.x - ptr.ex) * 0.06;
@@ -249,7 +250,7 @@ export function Orb({
       const lensR = 110 * dpr;
       bw += ((shape === 2 ? 1 : 0) - bw) * 0.05;
       const wf = ((t * 0.8) % 2.8) - 1.4;
-      for (let j = waves.length - 1; j >= 0; j--) if (t - waves[j].t > 2.5) waves.splice(j, 1);
+      for (let j = waves.length - 1; j >= 0; j--) if (t - waves[j]!.t > 2.5) waves.splice(j, 1);
 
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = 1;
@@ -264,7 +265,7 @@ export function Orb({
       ctx.globalCompositeOperation = "lighter";
 
       for (let i = 0; i < n; i++) {
-        const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+        const x = pos[i * 3]!, y = pos[i * 3 + 1]!, z = pos[i * 3 + 2]!;
         const z1 = -x * sy_ + z * cy;
         const x1 = x * cy + z * sy_;
         const y2 = y * cp - z1 * sp;
@@ -292,12 +293,12 @@ export function Orb({
         sx[i] = px; sy[i] = py;
         const pulse = bw > 0.02 ? Math.exp(-(((x - wf) / 0.17) ** 2)) * bw : 0;
         const dn = clamp((d - 0.7) / 0.8);
-        const h = clamp(0.5 + x * 0.5 + y * 0.42 + (sz[i] - 0.5) * 0.3);
-        let a = (0.28 + 0.72 * dn) * (0.55 + 0.45 * sz[i]) + pulse * 0.9 + prox * 0.6;
+        const h = clamp(0.5 + x * 0.5 + y * 0.42 + (sz[i]! - 0.5) * 0.3);
+        let a = (0.28 + 0.72 * dn) * (0.55 + 0.45 * sz[i]!) + pulse * 0.9 + prox * 0.6;
         if (shape === 1) a *= 1 + level * 0.8;
-        const s = (3.2 + sz[i] * 5.5 + pulse * 5 + prox * 3) * unit * d;
+        const s = (3.2 + sz[i]! * 5.5 + pulse * 5 + prox * 3) * unit * d;
         ctx.globalAlpha = Math.min(1, a);
-        ctx.drawImage(sprites[st === "error" ? 16 : Math.round(h * 15)], px - s, py - s, s * 2, s * 2);
+        ctx.drawImage(sprites[st === "error" ? 16 : Math.round(h * 15)]!, px - s, py - s, s * 2, s * 2);
       }
 
       if (bw > 0.02) {
@@ -305,11 +306,11 @@ export function Orb({
         links.forEach(([a, b], j) => {
           ctx.globalAlpha = 0.2 * bw;
           ctx.strokeStyle = "rgb(110,255,214)";
-          ctx.beginPath(); ctx.moveTo(sx[a], sy[a]); ctx.lineTo(sx[b], sy[b]); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(sx[a]!, sy[a]!); ctx.lineTo(sx[b]!, sy[b]!); ctx.stroke();
           const q = (t * 0.6 + j * 0.37) % 1;
           const s = 9 * unit;
           ctx.globalAlpha = bw;
-          ctx.drawImage(sprites[2], sx[a] + (sx[b] - sx[a]) * q - s, sy[a] + (sy[b] - sy[a]) * q - s, s * 2, s * 2);
+          ctx.drawImage(sprites[2]!, sx[a]! + (sx[b]! - sx[a]!) * q - s, sy[a]! + (sy[b]! - sy[a]!) * q - s, s * 2, s * 2);
         });
       }
     };

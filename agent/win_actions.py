@@ -267,6 +267,10 @@ def action_screenshot(payload):
 # ---------------------------------------------------------------- screen, cursor, keyboard
 
 MAX_CURSOR_STEPS = 160
+# Short pause after a click or key press, so the page or app can react before the next step runs.
+CLICK_SETTLE = 0.12
+# Wait times before a failed control search runs again. Total wait is about 1.9 s.
+UI_SEARCH_WAITS = (0.35, 0.6, 0.9)
 
 ULONG_PTR = ctypes.c_size_t
 
@@ -725,18 +729,24 @@ def action_cursor(payload):
                 _move_to(_interp_int(step.get("x"), "x"), _interp_int(step.get("y"), "y"))
             elif op == "click":
                 _click(step, str(step.get("button") or "left"))
+                time.sleep(CLICK_SETTLE)
             elif op == "double_click":
                 _click(dict(step, count=2), "left")
+                time.sleep(CLICK_SETTLE)
             elif op == "right_click":
                 _click(step, "right")
+                time.sleep(CLICK_SETTLE)
             elif op == "drag":
                 _drag(step)
+                time.sleep(CLICK_SETTLE)
             elif op == "scroll":
                 _scroll(step)
             elif op == "type":
                 _type_text(step.get("text"))
+                time.sleep(CLICK_SETTLE)
             elif op in ("key", "press"):
                 _press_keys(step.get("keys"), step.get("times") or 1)
+                time.sleep(CLICK_SETTLE)
             elif op == "wait":
                 try:
                     ms = int(float(step.get("ms") or 0))
@@ -752,17 +762,20 @@ def action_cursor(payload):
                 # Use the control's own Invoke action first. Click the mouse only when it has none.
                 if button != "left" or not _try_invoke(m):
                     _click_match(m, 1, button)
+                time.sleep(CLICK_SETTLE)
             elif op in ("double_click_text", "double_click_named"):
                 name = str(step.get("text") or step.get("name") or "").strip()
                 if not name:
                     raise ValueError("double_click_text needs text: the name of the control.")
                 m = _ui_find(name, str(step.get("controlType") or "button"), step.get("window") or "", step.get("index"))
                 _click_match(m, 2, "left")
+                time.sleep(CLICK_SETTLE)
             elif op in ("type_in", "set_text", "fill_text"):
                 field = str(step.get("text") or step.get("name") or "").strip()
                 value = "" if step.get("value") is None else str(step.get("value"))
                 m = _ui_find(field, str(step.get("controlType") or "field"), step.get("window") or "", step.get("index"))
                 _type_match(m, value, bool(step.get("replace", True)))
+                time.sleep(CLICK_SETTLE)
             elif op in ("click_ref", "invoke_ref", "double_click_ref"):
                 m = _ref_info(step.get("ref"))
                 if op == "click_ref":
@@ -773,9 +786,11 @@ def action_cursor(payload):
                         _click_match(m, 1, "left")
                 else:
                     _click_match(m, 2, "left")
+                time.sleep(CLICK_SETTLE)
             elif op == "type_in_ref":
                 value = "" if step.get("value") is None else str(step.get("value"))
                 _type_match(_ref_info(step.get("ref")), value, bool(step.get("replace", True)))
+                time.sleep(CLICK_SETTLE)
             elif op in ("restore_window", "focus_window", "activate_window"):
                 w = str(step.get("window") or step.get("text") or "").strip()
                 action = "restore_window" if op == "restore_window" else "activate_window"
@@ -936,10 +951,12 @@ def _not_found_message(name, ctype, window):
 
 
 def _ui_find(name, ctype, window="", index=None):
-    """Find a control by name. Search again once after a short wait when nothing matches."""
+    """Find a control by name. Search again a few times for about 1.9 s when nothing matches yet."""
     matches = _ui_matches(name, ctype, window)
-    if not matches:
-        time.sleep(0.35)
+    for wait in UI_SEARCH_WAITS:
+        if matches:
+            break
+        time.sleep(wait)
         matches = _ui_matches(name, ctype, window)
     if not matches:
         raise ValueError(_not_found_message(name, ctype, window))

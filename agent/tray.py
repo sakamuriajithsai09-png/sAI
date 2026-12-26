@@ -612,7 +612,7 @@ def post_message(text):
         URL + "api/message", data=json.dumps({"text": text, "source": "voice-bg"}).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "x-jarvis-token": read_token()},
     )
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(req, timeout=300) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -883,9 +883,6 @@ def bg_run_command(text):
         log(f"Background voice reply: {reply[:140]}")
         if not bg_on:
             return
-        if "spoken confirmation" in reply.lower():
-            # Let the short yes or no answer through without the wake word.
-            wake_armed_until = time.time() + 30.0
         if reply and speak_proc is not None and speak_proc.poll() is None:
             try:
                 if VOICE_STOP_FILE.exists():

@@ -88,7 +88,7 @@
   .approval.show { display: block; animation: rise 300ms cubic-bezier(0.2, 0.7, 0.1, 1); }
   .approval h3 { margin: 0 0 4px; font-size: 14px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--cyan); }
   .approval p { margin: 0 0 8px; font-size: 13.5px; color: var(--muted); }
-  .approval pre { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.45); border: 1px solid var(--line); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; max-height: 130px; overflow: auto; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+  .approval pre { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.45); border: 1px solid var(--line); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
   .approval .row { display: flex; gap: 10px; flex-wrap: wrap; }
   .btn { border-radius: 12px; padding: 9px 18px; font-weight: 600; font-size: 14px; border: 1px solid transparent; transition: transform 120ms ease, box-shadow 200ms ease; }
   .btn:active { transform: translateY(1px); }
@@ -161,16 +161,6 @@
 
   <section class="transcript" id="transcript" aria-live="polite"></section>
 
-  <section class="approval" id="approval" role="alertdialog" aria-labelledby="approvalTitle">
-    <h3 id="approvalTitle">Approval needed</h3>
-    <p id="approvalLabel">JARVIS wants to run an action on your PC.</p>
-    <pre id="approvalCmd"></pre>
-    <div class="row">
-      <button class="btn allow" id="allowBtn">Approve and run</button>
-      <button class="btn deny" id="denyBtn">Deny</button>
-    </div>
-  </section>
-
   <div class="quicks" id="quicks">
     <button class="quick">System status</button>
     <button class="quick">What time is it?</button>
@@ -188,7 +178,7 @@
       <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-6-7-2z"/></svg>
     </button>
   </form>
-  <p class="hint">Runs only on this PC. Actions run automatically; do several tasks with "then". Click the mic to turn on voice command; click it again to stop. Press Ctrl+Alt+V in any app to turn background voice command on or off without opening this page; it stays on for your next instruction. Type or speak in English, Hindi, Telugu, Tamil and more.</p>
+  <p class="hint">Runs only on this PC. All tools and permissions are granted, so tasks run at once. Do several tasks with "then". Click the mic to turn on voice command; click it again to stop. Press Ctrl+Alt+V in any app to turn background voice command on or off without opening this page; it stays on for your next instruction. Type or speak in English, Hindi, Telugu, Tamil and more.</p>
 </div>
 
 <aside class="drawer" id="drawer" aria-label="Memory">
@@ -206,9 +196,8 @@
   const TOKEN = "__JARVIS_TOKEN__";
   const $ = (s) => document.querySelector(s);
   const transcript = $("#transcript"), input = $("#input"), orb = $("#orb"), caption = $("#caption");
-  const approval = $("#approval"), approvalLabel = $("#approvalLabel"), approvalCmd = $("#approvalCmd");
   const aiChip = $("#aiChip"), drawer = $("#drawer"), mems = $("#mems");
-  let pendingId = null, busy = false, voiceOn = true, listening = false, recognition = null;
+  let busy = false, voiceOn = true, listening = false, recognition = null;
   let continuousVoice = false, wantListen = false, restartTimer = null;
 
   async function api(path, opts = {}) {
@@ -270,14 +259,6 @@
     u.onend = () => { setStateIfIdle(); setTimeout(tryResume, 150); };
     window.speechSynthesis.speak(u);
   }
-  function showPending(p) {
-    pendingId = p.id;
-    approvalLabel.textContent = p.label + " — review what will run on this PC.";
-    approvalCmd.textContent = p.description;
-    approval.classList.add("show");
-    speak("I need your approval to " + p.label.toLowerCase() + ".");
-    setState("idle", "waiting for your approval");
-  }
   const sendQueue = [];
   async function send(text, alreadyShown = false) {
     text = String(text || "").trim();
@@ -298,8 +279,7 @@
     try {
       const data = await api("/api/message", { method: "POST", body: JSON.stringify({ text }) });
       addMsg("assistant", data.text, data.actions);
-      if (data.pending) showPending(data.pending);
-      else { setState("idle", "say or type a command"); speak(data.text); }
+      setState("idle", "say or type a command"); speak(data.text);
     } catch (e) {
       addMsg("error", e.message);
       setState("error", "request failed");
@@ -312,27 +292,10 @@
     }
   }
   function setStateIfIdle() { if (!busy && !continuousVoice && !listening) setState("idle", "say or type a command"); }
-  async function answer(approve) {
-    if (!pendingId) return;
-    const id = pendingId; pendingId = null;
-    approval.classList.remove("show");
-    busy = true;
-    setState("thinking", approve ? "running approved action" : "cancelling");
-    try {
-      const data = await api("/api/approve", { method: "POST", body: JSON.stringify({ id, approve }) });
-      addMsg("assistant", data.text, data.actions);
-      if (data.pending) showPending(data.pending);
-      else { setState("idle", "say or type a command"); speak(data.text); }
-    } catch (e) { addMsg("error", e.message); setState("error", "approval failed"); }
-    finally { busy = false; setTimeout(tryResume, 250); }
-  }
-
   function autoGrow() { input.style.height = "auto"; input.style.height = Math.min(120, input.scrollHeight) + "px"; }
   input.addEventListener("input", autoGrow);
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input.value); } });
   $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send(input.value); });
-  $("#allowBtn").addEventListener("click", () => answer(true));
-  $("#denyBtn").addEventListener("click", () => answer(false));
   document.querySelectorAll(".quick").forEach((b) => b.addEventListener("click", () => send(b.textContent)));
   $("#voiceBtn").addEventListener("click", (e) => { voiceOn = !voiceOn; e.currentTarget.textContent = "Voice: " + (voiceOn ? "on" : "off"); e.currentTarget.classList.toggle("on", !voiceOn); if (!voiceOn) window.speechSynthesis && window.speechSynthesis.cancel(); });
 

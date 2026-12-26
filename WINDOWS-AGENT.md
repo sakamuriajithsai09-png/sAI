@@ -8,7 +8,7 @@ The browser app cannot control Windows by itself. This folder adds a local agent
 - Acts on Windows through Python 3. All Windows actions run in `agent/win_actions.py` with the Python 3 standard library only. No extra Python packages are needed.
 - Opens a JARVIS console in an app window. The console has a chat box, voice command, read-aloud replies and a memory drawer.
 - Uses Google Gemini function calling to choose tools. Gemini understands and replies in English, Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, Urdu, and mixed-language messages. Without `GEMINI_API_KEY`, a small local command parser still handles simple commands in English, Hindi, Telugu and Tamil (for example `नोटपैड खोलो`, `నోట్‌ప్యాడ్ తెరవండి`, `நோட்பேட் திற`).
-- Runs these tools on this PC. All tools run automatically without an approval prompt:
+- Runs these tools on this PC. All permissions are granted, so every tool runs at once with no approval prompt:
 
 | Tool | Permissions |
 | --- | --- |
@@ -19,14 +19,14 @@ The browser app cannot control Windows by itself. This folder adds a local agent
 | Change volume, control media playback | Automatic |
 | Save a memory | Automatic |
 | Run one Python 3 script | Automatic; destructive code is blocked |
-| Write a file in `JARVIS Workspace` (in your user folder, e.g. `C:\Users\you\JARVIS Workspace`) | Automatic |
+| Write a text file in `JARVIS Workspace` (in your user folder, e.g. `C:\Users\you\JARVIS Workspace`) or in Documents, Desktop, Downloads or Home | Automatic |
 | Take a screenshot | Automatic |
 | Look at the screen (screenshot plus active window and open window list) | Automatic |
 | Find controls by name (buttons, text fields, links, tabs) with Windows UI Automation | Automatic |
 | Virtual cursor: move, click, double click, right click, drag, scroll, type, press keys | Automatic |
 | Lock the PC | Automatic |
 
-JARVIS acts at once, so tasks finish quickly. The Python 3 tool still blocks destructive commands such as `format`, `diskpart`, deleting system folders and shutdown. A blocked command returns an error and does not run. The agent looks for Python 3 in this order: the `JARVIS_PYTHON` setting, `py -3`, `python`, `python3`. It then calls `python.exe` directly, without the `py -3` launcher step, so each Windows action starts faster.
+The Python 3 tool still blocks destructive commands such as `format`, `diskpart`, deleting system folders and shutdown. A blocked command returns an error and does not run. The agent looks for Python 3 in this order: the `JARVIS_PYTHON` setting, `py -3`, `python`, `python3`. It then calls `python.exe` directly, without the `py -3` launcher step, so each Windows action starts faster.
 
 ## Virtual cursor
 
@@ -57,7 +57,7 @@ JARVIS starts `ui_find.ps1` in serve mode when the agent starts. This one PowerS
 - **Wait:** `wait_for {text?, controlType?, window?, gone?: false, timeout?: ms}` waits until a control or window appears. Set `gone: true` to wait until it closes. Default timeout is 8000 ms (max 30000 ms). Simple command: `wait for button Save`, `wait for window Notepad`.
 - **Offscreen controls:** if a matching control is off screen, JARVIS scrolls it into view (`ScrollItemPattern`) before the click. If it still fails, the error says the control is off screen.
 - **Refs:** every `find_ui` match has a `ref` id such as `e12`. Use it in `click_ref {ref}`, `invoke_ref {ref}`, `double_click_ref {ref}` and `type_in_ref {ref, value, replace?}` to act on the same control without a new search. Refs stay valid while the helper runs (last 400 matches).
-- **Check and retry:** a search with no match runs again once after 0.35 s. `type_in` reads the field value back and retries once if the text did not stick.
+- **Check and retry:** a search with no match runs again up to three times, for about 1.9 s in total, while the page or window finishes loading. After each click or key press JARVIS waits 0.12 s before the next step runs. `type_in` reads the field value back and retries once if the text did not stick.
 - **Administrator windows:** Windows does not let a normal process control an administrator window. JARVIS detects this and returns a clear error: restart JARVIS as administrator. The tray menu has **Restart as administrator** (hidden as gray text when JARVIS already runs as administrator).
 
 If no match exists, the step fails and says which control was not found. JARVIS then checks the screen or tries another name. Simple commands also skip the network: `find button Save`, `click Save`, `click the Save button`.
@@ -65,6 +65,12 @@ If no match exists, the step fails and says which control was not found. JARVIS 
 Simple English commands use the local parser and skip the network: `look at my screen`, `move mouse to 800 400`, `click at 800 400`, `double click at 800 400`, `right click at 800 400`, `drag from 100 100 to 500 500`, `scroll down 3`, `press ctrl+s`, `type hello`. A chain with `then` or `and` joins into one ordered cursor batch.
 
 A screenshot for JARVIS to look at is saved in `JARVIS Workspace/screenshots` as a smaller JPEG. When Pillow is not installed, JARVIS saves a half-size PNG instead. `take_screenshot` still saves a full PNG.
+
+## Web pages and quizzes
+
+- JARVIS uses only the browser window for websites: clicks by control name (`click_text`) and typing (`type_in`). Do not send direct HTTP requests to a site's servers.
+- For each question, JARVIS clicks the answer option, takes a screenshot to check it is selected, then clicks `NEXT` or `SUBMIT`. If the page does not change after a click, it looks at the screen and clicks again.
+- When a control is not found yet, JARVIS searches again for about 2 seconds. A short pause after each click gives the page time to update before the next step.
 
 ## Speed
 
@@ -117,7 +123,7 @@ The tray app is `agent/tray.py` (Python 3, standard library only; Pillow is opti
 ## Background voice command
 
 - Background voice command uses Windows speech recognition through PowerShell `System.Speech` (`agent/voice_bg.ps1`) and Python 3 in `agent/tray.py`. It needs no browser and no extra Python packages.
-- Turn it on with `Ctrl+Alt+V` when the JARVIS console window is closed. Speak one instruction. JARVIS runs the task, speaks the reply, and listens again automatically. Voice command stays on until you press `Ctrl+Alt+V` again.
+- Turn it on with `Ctrl+Alt+V` when the JARVIS console window is closed. Speak one instruction. JARVIS runs the task at once, speaks the reply, and listens again automatically. Voice command stays on until you press `Ctrl+Alt+V` again.
 - Queue: JARVIS keeps the microphone live while it works. Speak the next instruction at any time (start with the wake word). It waits in a queue of up to 5 commands and runs after the current task. The log shows `Background voice queued: ... (waiting: N)`.
 - Interrupt: while JARVIS speaks a reply, start a new instruction with the wake word. The reply stops at once and the new instruction runs. The log shows `Background voice: new instruction interrupted the reply`.
 - The Windows recognizer on most PCs is English (`en-US`). For Hindi, Telugu, Tamil and other voice input languages, open the console and use the mic button with the language list.
@@ -161,19 +167,22 @@ Run this in the `jarvis` folder:
 powershell -NoProfile -ExecutionPolicy Bypass -File Setup-JARVIS.ps1
 ```
 
-The script builds three things in `publish\`:
+The script builds these things in `publish\`:
 
-- `JARVIS-Setup.cmd` — one setup file to download and double-click. It unpacks the files to `%LOCALAPPDATA%\Programs\JARVIS` and starts the installer. Old files are replaced; `.env` and `agent\data` stay.
+- `JARVIS-Setup.exe` — one setup program to download and double-click. It unpacks the files to `%LOCALAPPDATA%\Programs\JARVIS` and starts the installer. Old files are replaced; `.env` and `agent\data` stay.
+- `JARVIS-Setup.cmd` — the same one-file setup as a script.
 - `JARVIS-Setup.zip` — the same package as a zip file.
 - `JARVIS\` — the package folder.
 
 The package holds only the files JARVIS needs at run time: no logs, history, memory, pairing token or Gemini API key. Add `-OutDir <folder>` to write the package to another folder. Add `-NoSingle` to skip `JARVIS-Setup.cmd`.
 
+The `.exe` is not signed. On a PC with Smart App Control turned on, Windows may block it. Use `JARVIS-Setup.cmd` on that PC instead. `Setup-JARVIS.ps1` compiles the launcher `installer\JarvisSetupExe.cs` with the Windows `csc.exe` and puts `JARVIS-Setup.zip` inside it as a resource. `JARVIS-Setup.exe` and `JARVIS-Setup.cmd` do the same unpack and start the same installer.
+
 `JARVIS-Setup.cmd` is a script, not an `.exe`, so Windows Smart App Control does not block it. It holds `JARVIS-Setup.zip` as base64 text and unpacks it with PowerShell. The template is `installer\JarvisSetup.cmd.template` and the unpacker script is `installer\JarvisSetup.ps1`. A `.cmd` file downloaded from the internet can show a Windows security warning; click **Run** to continue.
 
 On the new PC:
 
-1. Double-click `JARVIS-Setup.cmd`. To use the zip instead, unzip it and double-click `Install-JARVIS.cmd`.
+1. Double-click `JARVIS-Setup.exe` (or `JARVIS-Setup.cmd` if Windows blocks the `.exe`). To use the zip instead, unzip it and double-click `Install-JARVIS.cmd`.
 2. The installer checks Node.js 20 or newer and Python 3, then asks the user to paste their own Gemini API key. The installer checks the key with Google, saves it in `.env` on that PC, asks for autostart, makes a Desktop shortcut and starts JARVIS in the tray. A bad key is rejected and the installer asks again. Type `skip` to use local command mode only.
 3. The installer also runs without prompts: `powershell -NoProfile -ExecutionPolicy Bypass -File Install-JARVIS.ps1 -GeminiKey <key> -NoAutostart -NoShortcut -NoStart -NoPause`.
 
@@ -190,6 +199,6 @@ node agent/test/live-windows.mjs   # with the agent running: opens Notepad and D
 
 - The agent needs a normal Windows desktop session. It does not run as a service.
 - The virtual cursor moves your real mouse and sends real keys to the window in focus. Do not touch the mouse or keyboard while JARVIS types a long text. The policy blocks known destructive Python commands, but it does not check what is typed into another app.
-- The Python 3 tool runs with your user rights and runs automatically. Gemini chooses the script from your message, so a wrong request can change files in your user folders. The policy blocks known destructive commands, but it is not a full sandbox.
+- The Python 3 tool runs with your user rights at once, with no approval prompt. Gemini chooses the script from your message, so a wrong request can change files in your user folders. The policy blocks known destructive commands, but it is not a full sandbox.
 - Closing the console window does not stop JARVIS: press `Ctrl+Alt+J`, click the tray icon, or use `Open JARVIS` in the tray menu to open it again. Use `Quit JARVIS` in the tray menu to stop the agent and the tray.
 - The open hotkey only opens the console. The console window remains the place to type or speak to JARVIS. The voice hotkey needs an open console window; it opens one when needed.

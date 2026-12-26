@@ -25,12 +25,6 @@ const UI_FILE = path.join(HERE, "ui", "index.html");
 // Voice command switch for the global hotkey. The console page polls /api/voice and turns its mic loop on or off.
 const voice = { seq: 0, on: false, lastPoll: 0 };
 const VOICE_STALE_MS = 5000;
-// Spoken confirmation for destructive tools in background voice. One request at a time, short-lived.
-const voiceConfirm = { text: "", expiresAt: 0 };
-const VOICE_CONFIRM_TTL_MS = 120000;
-const YES_RE = /^(yes|yeah|yep|yup|confirm|sure|ok|okay|do it|go ahead|proceed|haan|han|ha|avunu|aama|sari|theek hai|हाँ|हां|అవును|ஆம்|ಸರಿ|അതെ)(\s|$)/i;
-const NO_RE = /^(no|nope|cancel|stop|don'?t|do not|nahi|nahin|vaddu|venda|illa|नहीं|वद्दू|இல்லை|ಬೇಡ|വേണ്ട)(\s|$)/i;
-
 const publicTools = Object.entries(tools).map(([name, t]) => ({ name, label: t.label || name, approval: t.approval, description: t.description }));
 
 function corsHeaders(origin) {
@@ -144,47 +138,14 @@ const server = http.createServer(async (req, res) => {
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) return sendJson(res, 400, { error: "Message is empty." }, origin);
       const logReply = (result) => console.log(`[message] ${Date.now() - started}ms tools=${(result.actions || []).map((a) => a.tool).join(",") || "-"} text=${text.slice(0, 60).replace(/\s+/g, " ")}`);
-      const fromVoice = body.source === "voice-bg";
-      if (fromVoice && voiceConfirm.text && Date.now() < voiceConfirm.expiresAt) {
-        const answer = text.replace(/[.!?,;:]+$/g, "").trim();
-        const pendingText = voiceConfirm.text;
-        voiceConfirm.text = "";
-        voiceConfirm.expiresAt = 0;
-        if (NO_RE.test(answer)) {
-          const result = { ok: true, text: "Cancelled. I did not run it.", actions: [] };
-          store.addHistory("user", text.slice(0, 4000));
-          store.addHistory("assistant", result.text);
-          return sendJson(res, 200, result, origin);
-        }
-        if (YES_RE.test(answer)) {
-          // Confirmed: run the original command now.
-          const history = store.history();
-          store.addHistory("user", text.slice(0, 4000));
-          const result = await agent.message(pendingText, history);
-          logReply(result);
-          store.addHistory("assistant", result.text, result.actions?.length ? { actions: result.actions } : undefined);
-          return sendJson(res, 200, result, origin);
-        }
-        // Not a yes or no answer: drop the old request and treat this text as a new command.
-      }
+      const reply = (result) => {
+        logReply(result);
+        store.addHistory("assistant", result.text, result.actions?.length ? { actions: result.actions } : undefined);
+        return sendJson(res, 200, result, origin);
+      };
       const history = store.history();
       store.addHistory("user", text.slice(0, 4000));
-      const result = await agent.message(text, history, fromVoice ? { confirmDestructive: true } : {});
-      if (result.needsConfirm && fromVoice) {
-        voiceConfirm.text = text;
-        voiceConfirm.expiresAt = Date.now() + VOICE_CONFIRM_TTL_MS;
-      }
-      logReply(result);
-      store.addHistory("assistant", result.text, result.actions?.length ? { actions: result.actions } : undefined);
-      return sendJson(res, 200, result, origin);
-    }
-
-    if (route === "/api/approve" && req.method === "POST") {
-      const body = await readBody(req);
-      if (typeof body.id !== "string" || typeof body.approve !== "boolean") return sendJson(res, 400, { error: "Invalid approval." }, origin);
-      const result = await agent.approve(body.id, body.approve);
-      store.addHistory("assistant", result.text, result.actions?.length ? { actions: result.actions } : undefined);
-      return sendJson(res, 200, result, origin);
+      return reply(await agent.message(text, history));
     }
 
     if (route === "/api/memory" && req.method === "POST") {
@@ -205,12 +166,10 @@ const server = http.createServer(async (req, res) => {
 
     sendJson(res, 404, { error: "Not found." }, origin);
   } catch (error) {
-    const status = /token|approval|expired/i.test(error?.message || "") ? 400 : 500;
+    const status = /token/i.test(error?.message || "") ? 400 : 500;
     sendJson(res, status, { error: error instanceof Error ? error.message : "Unexpected error." }, origin);
   }
 });
-
-setInterval(() => { agent.prunePending(); if (voiceConfirm.text && Date.now() >= voiceConfirm.expiresAt) { voiceConfirm.text = ""; voiceConfirm.expiresAt = 0; } }, 60_000).unref();
 
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {

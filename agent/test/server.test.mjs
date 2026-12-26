@@ -37,8 +37,9 @@ test("health is public and state requires the token", async () => {
   const noToken = await fetch(`${BASE}/api/state`);
   assert.equal(noToken.status, 401);
   const state = await (await api("/api/state")).json();
-  assert.ok(state.tools.some((t) => t.name === "run_python" && t.approval === "never"));
-  assert.ok(state.tools.every((t) => t.approval === "never"), "all tools run automatically");
+  const approval = Object.fromEntries(state.tools.map((t) => [t.name, t.approval]));
+  assert.ok(state.tools.length > 0);
+  for (const [name, value] of Object.entries(approval)) assert.equal(value, "never", name);
   assert.equal(state.runtime, "python3");
   assert.match(String(state.python), /^3\.\d+/);
 });
@@ -58,21 +59,29 @@ test("local command reads system status and time", async () => {
   assert.equal(t.actions[0].tool, "get_current_time");
 });
 
-test("actions run automatically without an approval request", async () => {
-  const ask = await (await api("/api/message", { method: "POST", body: JSON.stringify({ text: "remember that my test machine is called Atlas" }) })).json();
-  assert.equal(ask.actions[0].result.ok, true);
-  assert.equal(ask.pending, undefined);
+const send = async (text, source) => (await api("/api/message", { method: "POST", body: JSON.stringify({ text, source }) })).json();
 
-  // Python is a former approval tool. It now runs at once.
-  const run = await (await api("/api/message", { method: "POST", body: JSON.stringify({ text: "run python: print('auto-ok')" }) })).json();
-  assert.equal(run.pending, undefined, "no approval prompt expected");
+test("all actions run at once; scripts need no approval", async () => {
+  const safe = await send("remember that my test machine is called Atlas");
+  assert.equal(safe.actions[0].result.ok, true);
+  assert.equal(safe.pending, undefined);
+
+  const run = await send("run python: print('auto-ok')");
+  assert.equal(run.pending, undefined);
   assert.equal(run.actions[0].tool, "run_python");
-  assert.equal(run.actions[0].result.ok, true);
   assert.match(run.actions[0].result.output, /auto-ok/);
 
-  // Unknown approval ids are still rejected.
-  const unknown = await api("/api/approve", { method: "POST", body: JSON.stringify({ id: "does-not-exist", approve: true }) });
-  assert.equal(unknown.status, 400);
+  const gone = await api("/api/approve", { method: "POST", body: JSON.stringify({ id: "x", approve: true }) });
+  assert.equal(gone.status, 404, "there is no approval endpoint now");
+});
+
+test("multi-step requests with a script run every step at once", async () => {
+  const r = await send("what time is it then run python: print('never-held')");
+  assert.equal(r.pending, undefined);
+  assert.equal(r.actions.length, 2, "both tools ran");
+  assert.deepEqual(r.actions.map((a) => a.tool).sort(), ["get_current_time", "run_python"]);
+  assert.ok(r.actions.every((a) => a.result.ok));
+  assert.match(r.actions.find((a) => a.tool === "run_python").result.output, /never-held/);
 });
 
 test("short greetings get an instant local reply", async () => {
@@ -171,31 +180,16 @@ test("voice hotkey switch flips voice command state", async () => {
   assert.equal(denied.status, 401);
 });
 
-test("background voice asks before a destructive tool and runs it after yes", async () => {
+test("background voice runs a script at once with no spoken question", async () => {
   const voiceMsg = (text) => api("/api/message", { method: "POST", body: JSON.stringify({ text, source: "voice-bg" }) });
-  const ask = await (await voiceMsg("run python: print('voice-confirmed')")).json();
-  assert.ok(ask.needsConfirm, "asks for spoken confirmation");
-  assert.equal(ask.actions.length, 0, "nothing runs before the answer");
-  assert.match(ask.text, /confirmation/i);
-  assert.match(ask.text, /yes/i);
-  const no = await (await voiceMsg("no")).json();
-  assert.match(no.text, /Cancelled/i);
-  assert.equal(no.actions.length, 0);
-  // Confirm with yes: the original command runs now.
-  const ask2 = await (await voiceMsg("run python: print('voice-confirmed')")).json();
-  assert.ok(ask2.needsConfirm);
-  const yes = await (await voiceMsg("yes")).json();
-  assert.equal(yes.needsConfirm, undefined);
-  assert.equal(yes.actions[0].tool, "run_python");
-  assert.match(yes.actions[0].result.output, /voice-confirmed/);
-  // A non-destructive voice command runs at once with no question.
+  const run = await (await voiceMsg("run python: print('voice-auto')")).json();
+  assert.equal(run.needsConfirm, undefined);
+  assert.equal(run.pending, undefined);
+  assert.equal(run.actions[0].tool, "run_python");
+  assert.match(run.actions[0].result.output, /voice-auto/);
   const time = await (await voiceMsg("what time is it")).json();
   assert.equal(time.needsConfirm, undefined);
   assert.equal(time.actions[0].tool, "get_current_time");
-  // Console messages do not ask for spoken confirmation.
-  const direct = await (await api("/api/message", { method: "POST", body: JSON.stringify({ text: "run python: print('console-direct')" }) })).json();
-  assert.equal(direct.needsConfirm, undefined);
-  assert.match(direct.actions[0].result.output, /console-direct/);
 });
 
 test("memory can be added, listed and deleted", async () => {

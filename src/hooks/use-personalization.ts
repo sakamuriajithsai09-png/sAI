@@ -26,5 +26,6 @@ export function usePersonalization() {
     client.setQueryData(['personalization', owner], saved);
     return saved;
   }
-  return { userId, authLoading: loading, query, save, ready: !!userId && query.isSuccess && !query.isError };
+  return { userId, authLoading: loading, query, save, // Reading data here makes React Query re-render when a save changes it.
+    ready: !!userId && query.isSuccess && !query.isError && query.data !== undefined };
 }
