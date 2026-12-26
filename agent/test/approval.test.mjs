@@ -74,6 +74,113 @@ test("history sends the tool names of earlier turns, so continue keeps the task"
   assert.ok(modelTurn.parts[0].text.includes("[tools used: look_at_screen, virtual_cursor]"), modelTurn.parts[0].text);
 });
 
+test("a Gemini error keeps the steps already done and asks for continue", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  process.env.GEMINI_API_KEY = "test-key";
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    if (calls === 1) return { ok: true, json: async () => ({ candidates: [{ content: { parts: [call("get_current_time")] } }] }) };
+    return { ok: false, status: 429, headers: new Headers({ "retry-after": "0.001" }), text: async () => '{"error":{"details":[{"retryDelay":"0.001s"}]}}' };
+  };
+  const ran = [];
+  const tools = createTools({ addMemory() {} });
+  for (const [name, tool] of Object.entries(tools)) tool.run = async () => { ran.push(name); return { ok: true, time: "1:00" }; };
+  const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent" });
+  const done = await agent.message("open the chat with Nikhil Verma in WhatsApp and type the notes");
+  assert.equal(done.ok, true);
+  assert.equal(done.failed, true);
+  assert.equal(done.errorCode, "GEMINI_BUSY");
+  assert.match(done.text, /continue/i);
+  assert.match(done.text, /Steps already done: get_current_time/);
+  assert.deepEqual(done.actions.map((a) => a.tool), ["get_current_time"]);
+  assert.equal(ran.length, 1);
+});
+
+test("history marks a failed turn so continue resumes the task", async () => {
+  const { agent, sent } = setup([[{ text: "Okay." }]]);
+  const history = [
+    { role: "user", text: "open notepad and type the notes" },
+    { role: "assistant", text: "Gemini is busy now (HTTP 429). Say continue to go on.", meta: { failed: true, errorCode: "GEMINI_BUSY", actions: [{ tool: "open_app" }, { tool: "virtual_cursor" }] } },
+  ];
+  await agent.message("continue", history);
+  const modelTurn = sent[0].contents.find((c) => c.role === "model");
+  const text = modelTurn.parts[0].text;
+  assert.match(text, /\[tools used: open_app, virtual_cursor\]/);
+  assert.match(text, /previous attempt failed \(GEMINI_BUSY\)/);
+  assert.match(text, /not finished/);
+});
+
+test("the stop hotkey stops the running task between steps", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  process.env.GEMINI_API_KEY = "test-key";
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [call("get_current_time")] } }] }) };
+  };
+  const ran = [];
+  const tools = createTools({ addMemory() {} });
+  const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent" });
+  for (const [name, tool] of Object.entries(tools)) tool.run = async () => { ran.push(name); agent.stopTask(); return { ok: true, time: "1:00" }; };
+  const done = await agent.message("open the chat with Nikhil Verma in WhatsApp and type the notes");
+  assert.equal(done.ok, true);
+  assert.equal(done.stopped, true);
+  assert.match(done.text, /Stopped/);
+  assert.equal(calls, 1, "no more Gemini calls after the stop press");
+  assert.deepEqual(done.actions.map((a) => a.tool), ["get_current_time"]);
+  assert.equal(ran.length, 1, "no more tool steps after the stop press");
+});
+
+test("the stop hotkey stops a virtual_cursor batch between its steps", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  process.env.GEMINI_API_KEY = "test-key";
+  const control = { epoch: 0 };
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      candidates: [{
+        content: {
+          parts: [{
+            functionCall: {
+              name: "virtual_cursor",
+              args: { steps: [{ op: "wait", ms: 1000 }, { op: "wait", ms: 2500 }] },
+            },
+          }],
+        },
+      }],
+    }),
+  });
+  const tools = createTools({ addMemory() {} }, control);
+  const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent", control });
+  await tools.get_system_status.run(); // warm up Python, so the first step starts at once
+  setTimeout(() => agent.stopTask(), 400);
+  const t0 = Date.now();
+  const done = await agent.message("arrange the desktop icons and rename them");
+  const ms = Date.now() - t0;
+  assert.equal(done.ok, true);
+  assert.equal(done.stopped, true);
+  assert.match(done.text, /Stopped/);
+  assert.equal(done.actions[0].tool, "virtual_cursor");
+  assert.equal(done.actions[0].result.stopped, true);
+  assert.equal(done.actions[0].result.done, 1, "first step ran, second step did not");
+  assert.ok(ms < 3000, `stopped before the long second step (${ms}ms)`);
+});
+
+test("history resumes a stopped task on continue", async () => {
+  const { agent, sent } = setup([[{ text: "Okay." }]]);
+  const history = [
+    { role: "user", text: "open notepad and type the notes" },
+    { role: "assistant", text: "Stopped. Say continue to go on.", meta: { stopped: true, actions: [{ tool: "open_app" }] } },
+  ];
+  await agent.message("continue", history);
+  const modelTurn = sent[0].contents.find((c) => c.role === "model");
+  const text = modelTurn.parts[0].text;
+  assert.match(text, /\[tools used: open_app\]/);
+  assert.match(text, /stopped by the user/);
+  assert.match(text, /not finished/);
+});
+
 test("HTTP 429 waits for Google's retryDelay and retries the same request", async () => {
   delete process.env.JARVIS_GEMINI_OFFLINE;
   process.env.GEMINI_API_KEY = "test-key";

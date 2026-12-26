@@ -7,6 +7,7 @@ Actions: info, status, open_app, open_url, open_folder, search_files,
 """
 import ctypes
 import json
+import math
 import os
 import platform
 import shutil
@@ -400,19 +401,140 @@ def _send(items):
 
 
 def _move_to(x, y):
+    """Move the mouse on a smooth curve (fast start, slow end) and land on the exact pixel."""
     x, y = int(x), int(y)
     start = _cursor_pos()
     sx, sy = start["x"], start["y"]
-    distance = max(abs(x - sx), abs(y - sy))
-    steps = 1 if distance < 30 else min(10, max(4, distance // 80))
+    dx, dy = x - sx, y - sy
+    distance = math.hypot(dx, dy)
+    if distance < 1.5:
+        nx, ny = _abs_coords(x, y)
+        _send([_mouse_input(_MOUSE_MOVE | _MOUSE_ABS, nx, ny)])
+        return
+    # Longer moves take a little more time, but never slow the task down.
+    duration = min(0.22, max(0.05, distance / 2600.0))
+    steps = min(45, max(6, int(distance / 18)))
     for i in range(1, steps + 1):
         t = float(i) / steps
-        mx = int(round(sx + (x - sx) * t))
-        my = int(round(sy + (y - sy) * t))
-        nx, ny = _abs_coords(mx, my)
+        eased = 1.0 - (1.0 - t) ** 3  # ease-out: quick start, gentle stop
+        nx, ny = _abs_coords(int(round(sx + dx * eased)), int(round(sy + dy * eased)))
         _send([_mouse_input(_MOUSE_MOVE | _MOUSE_ABS, nx, ny)])
-        if steps > 1:
-            time.sleep(0.008)
+        time.sleep(duration / steps)
+    # Exact final position, so the click lands on the right pixel.
+    nx, ny = _abs_coords(x, y)
+    _send([_mouse_input(_MOUSE_MOVE | _MOUSE_ABS, nx, ny)])
+
+
+# ---------------------------------------------------------------- active app highlight
+# A thin cyan frame around the app window that JARVIS is working on. It never takes focus.
+_HL_CLASS = "JarvisActiveAppHighlight"
+_HL_COLOR = 0x00FFD900  # COLORREF RGB(0, 217, 255) = cyan
+_HL_WINDOWS = []
+_HL_ATOM = None
+_HL_PROC = None
+
+
+class _WNDCLASSEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("style", wintypes.UINT), ("lpfnWndProc", ctypes.c_void_p),
+                ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE),
+                ("hIcon", wintypes.HANDLE), ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
+                ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR), ("hIconSm", wintypes.HANDLE)]
+
+
+def _hl_init():
+    global _HL_ATOM, _HL_PROC
+    if _HL_ATOM:
+        return True
+    u = ctypes.windll.user32
+    k = ctypes.windll.kernel32
+    g = ctypes.windll.gdi32
+    u.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u.DefWindowProcW.restype = ctypes.c_ssize_t
+    _HL_PROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)(
+        lambda hwnd, msg, wp, lp: u.DefWindowProcW(hwnd, msg, wp, lp))
+    u.RegisterClassExW.argtypes = [ctypes.POINTER(_WNDCLASSEXW)]
+    u.RegisterClassExW.restype = wintypes.ATOM
+    k.GetModuleHandleW.restype = wintypes.HMODULE
+    g.CreateSolidBrush.argtypes = [wintypes.COLORREF]
+    g.CreateSolidBrush.restype = wintypes.HBRUSH
+    wc = _WNDCLASSEXW()
+    wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
+    wc.lpfnWndProc = ctypes.cast(_HL_PROC, ctypes.c_void_p).value
+    wc.hInstance = k.GetModuleHandleW(None)
+    wc.hbrBackground = g.CreateSolidBrush(_HL_COLOR)
+    wc.lpszClassName = _HL_CLASS
+    _HL_ATOM = u.RegisterClassExW(ctypes.byref(wc)) or 1
+    return True
+
+
+def _clear_highlight():
+    global _HL_WINDOWS
+    u = ctypes.windll.user32
+    u.DestroyWindow.argtypes = [wintypes.HWND]
+    for hwnd in _HL_WINDOWS:
+        try:
+            u.DestroyWindow(hwnd)
+        except Exception:
+            pass
+    _HL_WINDOWS = []
+
+
+def _highlight_rect(left, top, width, height, thickness=5):
+    """Draw a cyan frame around a screen rectangle. No focus change, click-through."""
+    try:
+        _dpi_aware()
+        if not _hl_init():
+            return
+        _clear_highlight()
+        u = ctypes.windll.user32
+        k = ctypes.windll.kernel32
+        u.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                      ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                      wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+        u.CreateWindowExW.restype = wintypes.HWND
+        u.SetLayeredWindowAttributes.argtypes = [wintypes.HWND, wintypes.COLORREF, wintypes.BYTE, wintypes.DWORD]
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        ex = 0x00000080 | 0x00000008 | 0x00000020 | 0x08000000  # LAYERED | TOPMOST | TRANSPARENT | NOACTIVATE
+        edges = [
+            (left, top, width, thickness),
+            (left, top + height - thickness, width, thickness),
+            (left, top, thickness, height),
+            (left + width - thickness, top, thickness, height),
+        ]
+        hinst = k.GetModuleHandleW(None)
+        for ex_left, ex_top, ex_w, ex_h in edges:
+            hwnd = u.CreateWindowExW(ex, _HL_CLASS, "", 0x80000000, ex_left, ex_top, ex_w, ex_h, None, None, hinst, None)
+            if hwnd:
+                u.SetLayeredWindowAttributes(hwnd, 0, 220, 2)  # LWA_ALPHA
+                u.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+                _HL_WINDOWS.append(hwnd)
+    except Exception:
+        pass
+
+
+def _highlight_active_window():
+    """Highlight the window that is in front now, which is the app JARVIS is operating."""
+    try:
+        u = ctypes.windll.user32
+        u.GetForegroundWindow.restype = wintypes.HWND
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        hwnd = u.GetForegroundWindow()
+        if not hwnd:
+            return
+        rect = wintypes.RECT()
+        if not u.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return
+        w = rect.right - rect.left
+        h = rect.bottom - rect.top
+        if w < 120 or h < 80:
+            return
+        # Skip full-screen windows: the frame would be outside the visible area.
+        vl, vt, vw, vh = _virtual_screen()
+        if w >= vw - 4 and h >= vh - 4:
+            return
+        _highlight_rect(rect.left - 3, rect.top - 3, w + 6, h + 6)
+    except Exception:
+        pass
 
 
 def _click(step, button="left"):
@@ -717,10 +839,17 @@ def action_cursor(payload):
         return fail("Too many steps. Use %d steps or fewer per call." % MAX_CURSOR_STEPS)
     _dpi_aware()
     shot_dir = payload.get("screenshotDir")
+    stop_file = str(payload.get("stopFile") or "")
     shots = []
     done = 0
     ui_cache = {}
     for step in steps:
+        # The stop hotkey writes this flag file. Stop between steps and keep the steps already done.
+        if stop_file and os.path.exists(stop_file):
+            _clear_highlight()
+            result = ok(done=done, screenshots=shots, cursor=_cursor_pos(), stopped=True)
+            result["error"] = "Stopped by the user."
+            return result
         if not isinstance(step, dict):
             return {"ok": False, "error": "Step %d is not valid." % (done + 1), "done": done, "screenshots": shots}
         op = str(step.get("op") or "").lower()
@@ -798,6 +927,7 @@ def action_cursor(payload):
                 if not res.get("ok"):
                     raise ValueError(str(res.get("error") or "The window could not be shown."))
                 time.sleep(0.15)
+                _highlight_active_window()
             elif op in ("wait_for", "expect"):
                 _wait_for(step)
             elif op == "screenshot":
@@ -805,8 +935,10 @@ def action_cursor(payload):
             else:
                 raise ValueError("Unknown cursor step: %s" % (op or "(empty)"))
         except Exception as e:
+            _clear_highlight()
             return {"ok": False, "error": str(e), "done": done, "screenshots": shots}
         done += 1
+    _clear_highlight()
     result = ok(done=done, screenshots=shots, cursor=_cursor_pos())
     if shots:
         result["imagePath"] = shots[-1]
@@ -989,6 +1121,7 @@ def _activate_window(win):
     if not res.get("ok"):
         raise _ui_error(res, "The window '%s' could not be shown." % w)
     time.sleep(0.12)
+    _highlight_active_window()
     return True
 
 
@@ -1011,6 +1144,7 @@ def _ensure_ready(m):
     res = _ui_request({"ref": m["ref"], "action": "prepare"})
     if res.get("ok") and isinstance(res.get("target"), dict):
         m.update(res["target"])
+        _highlight_active_window()
     elif res.get("notFound"):
         raise ValueError("The control is no longer on screen. Find it again with find_ui.")
     if _window_missing(m):

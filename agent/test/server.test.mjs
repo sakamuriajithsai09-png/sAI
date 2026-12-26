@@ -180,6 +180,15 @@ test("voice hotkey switch flips voice command state", async () => {
   assert.equal(denied.status, 401);
 });
 
+test("stop endpoint accepts a stop request with the token", async () => {
+  const r = await api("/api/stop", { method: "POST", body: "{}" });
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.equal(d.ok, true);
+  const denied = await fetch(`${BASE}/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  assert.equal(denied.status, 401);
+});
+
 test("background voice runs a script at once with no spoken question", async () => {
   const voiceMsg = (text) => api("/api/message", { method: "POST", body: JSON.stringify({ text, source: "voice-bg" }) });
   const run = await (await voiceMsg("run python: print('voice-auto')")).json();

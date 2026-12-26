@@ -2,6 +2,7 @@
 # - System tray icon with a menu: open JARVIS, agent status, start with Windows, restart agent, quit.
 # - Global hotkeys (default Ctrl+Alt+J) opens or focuses the JARVIS console from any app.
 # - Second global hotkey (default Ctrl+Alt+V) turns voice command on or off from any app.
+# - Third global hotkey (default Ctrl+Alt+P) stops the running task between steps. Say continue to go on.
 #   When the console is not open, it uses background Windows speech recognition (voice_bg.ps1) and
 #   stays on for the next instruction without opening the browser. Voice stays on until the hotkey is pressed again.
 # - Starts the local agent (node agent/server.mjs) hidden when it is not running.
@@ -59,7 +60,7 @@ NIIF_INFO = 0x01
 # Menu
 MF_STRING, MF_CHECKED, MF_GRAYED, MF_SEPARATOR = 0x00, 0x08, 0x01, 0x800
 TPM_RIGHTBUTTON, TPM_RETURNCMD = 0x0002, 0x0100
-ID_OPEN, ID_AUTOSTART, ID_RESTART, ID_QUIT, ID_VOICE, ID_ADMIN = 100, 101, 102, 103, 104, 105
+ID_OPEN, ID_AUTOSTART, ID_RESTART, ID_QUIT, ID_VOICE, ID_ADMIN, ID_STOP = 100, 101, 102, 103, 104, 105, 106
 
 SW_SHOW, SW_RESTORE = 5, 9
 CREATE_NO_WINDOW = 0x08000000
@@ -263,19 +264,21 @@ for _d in "0123456789":
 
 
 def load_hotkeys():
-    hotkey, voice_hotkey = "ctrl+alt+j", "ctrl+alt+v"
+    hotkey, voice_hotkey, stop_hotkey = "ctrl+alt+j", "ctrl+alt+v", "ctrl+alt+p"
     try:
         if not CONFIG_FILE.exists():
             DATA_DIR.mkdir(parents=True, exist_ok=True)
-            CONFIG_FILE.write_text(json.dumps({"hotkey": hotkey, "voiceHotkey": voice_hotkey}, indent=2), encoding="utf-8")
+            CONFIG_FILE.write_text(json.dumps({"hotkey": hotkey, "voiceHotkey": voice_hotkey, "stopHotkey": stop_hotkey}, indent=2), encoding="utf-8")
         data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         hotkey = data.get("hotkey") or hotkey
         voice_hotkey = data.get("voiceHotkey") or voice_hotkey
+        stop_hotkey = data.get("stopHotkey") or stop_hotkey
     except Exception:
         pass
     hotkey = os.environ.get("JARVIS_HOTKEY") or hotkey
     voice_hotkey = os.environ.get("JARVIS_VOICE_HOTKEY") or voice_hotkey
-    return parse_hotkey(hotkey), parse_hotkey(voice_hotkey)
+    stop_hotkey = os.environ.get("JARVIS_STOP_HOTKEY") or stop_hotkey
+    return parse_hotkey(hotkey), parse_hotkey(voice_hotkey), parse_hotkey(stop_hotkey)
 
 
 def parse_hotkey(raw):
@@ -400,7 +403,7 @@ def ensure_icon(variant="off"):
 
 
 # --- Agent process -------------------------------------------------------------
-state = {"online": False, "health": {}, "hwnd": None, "hotkey_ok": False, "hotkey_label": "Ctrl+Alt+J", "voice_hotkey_ok": False, "voice_hotkey_label": "Ctrl+Alt+V", "bg_voice": False, "voice_state": "off", "icon_variant": None, "icon_handles": {}}
+state = {"online": False, "health": {}, "hwnd": None, "hotkey_ok": False, "hotkey_label": "Ctrl+Alt+J", "voice_hotkey_ok": False, "voice_hotkey_label": "Ctrl+Alt+V", "stop_hotkey_ok": False, "stop_hotkey_label": "Ctrl+Alt+P", "bg_voice": False, "voice_state": "off", "icon_variant": None, "icon_handles": {}}
 agent_proc = None
 agent_lock = threading.Lock()
 
@@ -608,12 +611,31 @@ def post_voice_toggle():
 
 
 def post_message(text):
-    req = urllib.request.Request(
-        URL + "api/message", data=json.dumps({"text": text, "source": "voice-bg"}).encode("utf-8"), method="POST",
+    req = urllib.request.Request(URL + "api/message", data=json.dumps({"text": text, "source": "voice-bg"}).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "x-jarvis-token": read_token()},
     )
     with urllib.request.urlopen(req, timeout=300) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+def post_stop():
+    req = urllib.request.Request(URL + "api/stop", data=b"{}", method="POST",
+        headers={"Content-Type": "application/json", "x-jarvis-token": read_token()},
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def stop_current_task():
+    # Pause hotkey: stop the running task between steps. Say continue to go on.
+    try:
+        if not check_health():
+            log("Stop hotkey: agent is offline")
+            return
+        post_stop()
+        log("Stop hotkey: asked the agent to stop the current task")
+    except Exception as e:
+        log(f"Stop hotkey failed: {e!r}")
 
 
 # --- Background voice command (no browser window) ------------------------------
@@ -1272,7 +1294,7 @@ def add_icon(icon, balloon=False):
         if balloon:
             nid.uFlags = flags | NIF_INFO
             nid.szInfoTitle = "JARVIS"
-            nid.szInfo = f"Running in the tray. Press {state['hotkey_label']} in any app to open it, or {state['voice_hotkey_label']} to turn voice command on or off in the background (no console needed)."[:255]
+            nid.szInfo = f"Running in the tray. Press {state['hotkey_label']} in any app to open it, {state['voice_hotkey_label']} to turn voice command on or off, or {state['stop_hotkey_label']} to stop the current task."[:255]
             nid.dwInfoFlags = NIIF_INFO
         ok = shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
         if not ok:
@@ -1292,6 +1314,7 @@ def show_menu():
             return
         user32.AppendMenuW(menu, MF_STRING, ID_OPEN, f"Open JARVIS    ({state['hotkey_label']})")
         user32.AppendMenuW(menu, MF_STRING, ID_VOICE, f"Voice command on/off    ({state['voice_hotkey_label']})" + ("  [on]" if state.get("bg_voice") else ""))
+        user32.AppendMenuW(menu, MF_STRING, ID_STOP, f"Stop current task    ({state['stop_hotkey_label']})")
         user32.SetMenuDefaultItem(menu, ID_OPEN, 0)
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         h = state["health"]
@@ -1323,6 +1346,8 @@ def show_menu():
             threading.Thread(target=show_console, daemon=True).start()
         elif cmd == ID_VOICE:
             threading.Thread(target=toggle_voice, daemon=True).start()
+        elif cmd == ID_STOP:
+            threading.Thread(target=stop_current_task, daemon=True).start()
         elif cmd == ID_AUTOSTART:
             try:
                 set_autostart(not autostart_enabled())
@@ -1378,6 +1403,8 @@ def make_wndproc():
                 log(f"Hotkey pressed (id={hid})")
                 if hid == 2:
                     threading.Thread(target=toggle_voice, daemon=True).start()
+                elif hid == 3:
+                    threading.Thread(target=stop_current_task, daemon=True).start()
                 else:
                     threading.Thread(target=show_console, daemon=True).start()
                 return 0
@@ -1434,8 +1461,10 @@ def run_tray():
 
     mods, vk, label = load_hotkeys()[0]
     v_mods, v_vk, v_label = load_hotkeys()[1]
+    s_mods, s_vk, s_label = load_hotkeys()[2]
     state["hotkey_label"] = label
     state["voice_hotkey_label"] = v_label
+    state["stop_hotkey_label"] = s_label
     taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
 
     icon_path = ensure_icon()
@@ -1476,6 +1505,13 @@ def run_tray():
         state["voice_hotkey_ok"] = True
     log(f"Voice hotkey {v_label}: {'registered' if state['voice_hotkey_ok'] else 'FAILED (already in use)'}")
 
+    # Third global hotkey: stop the running task between steps.
+    if user32.RegisterHotKey(hwnd, 3, s_mods | 0x4000, s_vk):
+        state["stop_hotkey_ok"] = True
+    elif user32.RegisterHotKey(hwnd, 3, s_mods, s_vk):
+        state["stop_hotkey_ok"] = True
+    log(f"Stop hotkey {s_label}: {'registered' if state['stop_hotkey_ok'] else 'FAILED (already in use)'}")
+
     # Start the agent if it is not already running; check health in the background.
     threading.Thread(target=start_agent, daemon=True).start()
     threading.Thread(target=health_loop, daemon=True).start()
@@ -1495,6 +1531,7 @@ def run_tray():
     shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
     user32.UnregisterHotKey(hwnd, 1)
     user32.UnregisterHotKey(hwnd, 2)
+    user32.UnregisterHotKey(hwnd, 3)
     stop_agent()
     try:
         kernel32.ReleaseMutex(mutex)

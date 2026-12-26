@@ -18,8 +18,10 @@ const MAX_BODY = 64 * 1024;
 const DATA_DIR = process.env.JARVIS_AGENT_DATA ? path.resolve(process.env.JARVIS_AGENT_DATA) : path.join(HERE, "data");
 const store = new JsonStore(DATA_DIR);
 const config = store.config();
-const tools = createTools(store);
-const agent = createAgent({ store, tools, config, projectRoot: PROJECT_ROOT });
+// Shared stop counter: the stop hotkey changes it and every running task checks it between steps.
+const control = { epoch: 0 };
+const tools = createTools(store, control);
+const agent = createAgent({ store, tools, config, projectRoot: PROJECT_ROOT, control });
 const SELF_ORIGINS = new Set([`http://${HOST}:${PORT}`, `http://localhost:${PORT}`]);
 const UI_FILE = path.join(HERE, "ui", "index.html");
 // Voice command switch for the global hotkey. The console page polls /api/voice and turns its mic loop on or off.
@@ -132,6 +134,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, seq: voice.seq, on: voice.on }, origin);
     }
 
+    if (route === "/api/stop" && req.method === "POST") {
+      const seq = typeof agent.stopTask === "function" ? agent.stopTask() : 0;
+      console.log("[stop] stop current task requested");
+      return sendJson(res, 200, { ok: true, seq }, origin);
+    }
+
     if (route === "/api/message" && req.method === "POST") {
       const started = Date.now();
       const body = await readBody(req);
@@ -140,12 +148,34 @@ const server = http.createServer(async (req, res) => {
       const logReply = (result) => console.log(`[message] ${Date.now() - started}ms tools=${(result.actions || []).map((a) => a.tool).join(",") || "-"} text=${text.slice(0, 60).replace(/\s+/g, " ")}`);
       const reply = (result) => {
         logReply(result);
-        store.addHistory("assistant", result.text, result.actions?.length ? { actions: result.actions } : undefined);
+        const meta = {};
+        if (result.actions?.length) meta.actions = result.actions;
+        // Save failed and stopped turns too, so "continue" resumes the task from the steps already done.
+        if (result.failed) {
+          meta.failed = true;
+          meta.errorCode = result.errorCode || "GEMINI_ERROR";
+        }
+        if (result.stopped) meta.stopped = true;
+        store.addHistory("assistant", result.text, Object.keys(meta).length ? meta : undefined);
         return sendJson(res, 200, result, origin);
       };
       const history = store.history();
       store.addHistory("user", text.slice(0, 4000));
-      return reply(await agent.message(text, history));
+      let result;
+      try {
+        result = await agent.message(text, history);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Unexpected error.";
+        const hint = /continue/i.test(msg) ? "" : " Say continue to go on.";
+        result = {
+          ok: true,
+          text: `${msg}${hint}`,
+          actions: Array.isArray(error?.actions) ? error.actions : [],
+          failed: true,
+          errorCode: error?.code || "GEMINI_ERROR",
+        };
+      }
+      return reply(result);
     }
 
     if (route === "/api/memory" && req.method === "POST") {

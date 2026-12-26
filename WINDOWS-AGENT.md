@@ -34,6 +34,7 @@ JARVIS can use the real mouse and keyboard like a person at the PC. Two tools do
 
 - `look_at_screen` takes a screenshot and reads the active window and the list of open windows. JARVIS also gets the screenshot as an image, so it can see what is on the desktop.
 - `virtual_cursor` runs a list of steps in one Python call. Steps run in order: `move`, `click`, `double_click`, `right_click`, `drag`, `scroll`, `type`, `key`, `wait`, `screenshot`. Text uses Unicode input, so Hindi, Telugu, Tamil and other languages work in any app. Keys and hotkeys use the Windows key names, for example `enter`, `ctrl+s`, `ctrl+a`, `alt+tab`.
+- Mouse moves are smooth (fast start, slow stop) and land on the exact pixel. When JARVIS brings an app window to the front, it draws a thin cyan frame around that window and keeps it there while it works in that app. The frame does not take focus and lets clicks pass through.
 
 Large tasks are fast because one call carries up to 160 steps. For example: open Notepad, wait, type a long text, press `ctrl+s`, press `enter`, then take a screenshot. JARVIS sends the screenshot back to Gemini in the same turn, checks the result and fixes it when needed. When a step fails, the error names the bad step and reports how many steps already ran.
 
@@ -96,16 +97,18 @@ The tray app is `agent/tray.py` (Python 3, standard library only; Pillow is opti
 
 - **Left-click** the tray icon, or press **`Ctrl+Alt+J`** in any app, to open or focus the JARVIS console. If no console window exists, it opens a new Edge app window.
 - Press **`Ctrl+Alt+V`** in any app to turn voice command on or off. If the console is open, it turns the console voice command on or off. If the console is **not** open, JARVIS starts **background voice command** with Windows speech recognition (`agent/voice_bg.ps1`, called by Python 3). No browser window opens. You can give the next task without opening JARVIS. Voice command stays on for later instructions until you press `Ctrl+Alt+V` again. JARVIS pauses listening while it answers, so it does not hear its own voice.
+- Press **`Ctrl+Alt+P`** in any app to pause the running task. JARVIS stops after the current step, also inside a long `virtual_cursor` batch, and answers `Stopped. Say continue to go on.` The stop is saved in history, so `continue` resumes the same task from the steps already done.
 - Background voice command needs a microphone, an installed Windows speech recognizer (English is on most PCs), and microphone access for desktop apps in Windows Settings. If it cannot start, JARVIS opens the console and uses browser voice command instead.
 - **Right-click** the tray icon for the menu:
   - `Open JARVIS` — same as the open hotkey.
   - `Voice command on/off` — same as the voice hotkey.
+  - `Stop current task` — same as the pause hotkey. Stops the running task between steps.
   - Agent status line — online or offline, model and Python version.
   - `Start with Windows` — starts JARVIS at sign-in. This writes the value `JARVIS` to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
   - `Restart agent` — stops and starts the local agent.
   - `Quit JARVIS` — removes the tray icon and stops the agent that the tray started.
 - Starting `JARVIS.cmd` or the tray again only opens the console of the running tray app.
-- To change a hotkey, edit `hotkey` or `voiceHotkey` in `agent/data/tray.config.json` (for example `ctrl+shift+j`), or set `JARVIS_HOTKEY` or `JARVIS_VOICE_HOTKEY`, then restart JARVIS from the tray.
+- To change a hotkey, edit `hotkey`, `voiceHotkey` or `stopHotkey` in `agent/data/tray.config.json` (for example `ctrl+shift+j`), or set `JARVIS_HOTKEY`, `JARVIS_VOICE_HOTKEY` or `JARVIS_STOP_HOTKEY`, then restart JARVIS from the tray.
 - Logs: `agent/data/tray.log` and `agent/data/agent.log`.
 - Autostart from the command line:
   ```sh

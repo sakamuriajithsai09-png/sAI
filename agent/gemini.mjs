@@ -39,9 +39,9 @@ Rules:
 - Find controls by name: use find_ui to list buttons, text fields and links by name, or use virtual_cursor steps click_text {text:\"Save\"} and type_in {text:\"File name\", value:\"notes.txt\"}. This is more reliable than clicking guessed coordinates from a screenshot. click_text uses the control's own Windows action (Invoke) when it has one, type_in sets the field value directly, long text pastes through the clipboard, and the target window comes to the front first. Use screenshots to check the result and to see things that have no name.
 - Refs and waiting: find_ui returns a ref id (like e12) for each match. Use virtual_cursor click_ref {ref}, invoke_ref {ref} or type_in_ref {ref, value} to act on that same control. Use wait_for {text, controlType, window, timeout} to wait until a new window or control appears, or wait_for {..., gone: true} until it closes. Use restore_window {window} to bring back a minimized window. If a window runs as administrator, JARVIS cannot control it unless it restarts as administrator; the tool error says this. Tell the user then.
 - Web pages and quizzes: use only clicks and typing in the browser window. Do not send direct HTTP requests to a website. For each question, click the answer option with click_text, take a screenshot to check that it is selected, then click NEXT or SUBMIT with click_text. If the page does not change after a click, look at the screen and click the option again. Wait for the next question with wait_for before you answer it.
-- Large tasks: work fast. Send MANY steps in one virtual_cursor call in the right order (for example: open_app notepad, wait, type the text, key ctrl+s, key enter, screenshot). You can chain several tool calls across turns: check the screenshot, then fix or continue. Do not ask the user to do steps by hand when a tool can do them. Report each tool result plainly.`;
+- Large tasks: work fast. Send MANY steps in one virtual_cursor call in the right order (for example: open_app notepad, wait, type the text, key ctrl+s, key enter, screenshot). You can chain several tool calls across turns: check the screenshot, then fix or continue. Do not ask the user to do steps by hand when a tool can do them. Report each tool result plainly.\n- Exact task: do only what the user asked, in the order needed. Do not add extra actions, extra files or changes the user did not ask for. After each tool call, read the result. If a step fails, fix that step before you go on. Do not repeat a step that already succeeded.\n- Many apps: before you type or click in an app, bring its window to the front with focus_window, or give the window name in click_text or type_in. JARVIS draws a cyan border around the app window it is operating. If the border is not on the app you want, focus that window first.\n- Continue: if the user says continue after a stop or an error, resume the same task from the steps listed in history. Do not start over.`;
 
-export function createAgent({ store, tools, config, projectRoot }) {
+export function createAgent({ store, tools, config, projectRoot, control }) {
   const apiKey = loadGeminiKey(projectRoot);
   const model = config.model || "gemini-3.5-flash-lite";
   // Low thinking keeps replies fast. Set JARVIS_THINKING_LEVEL=off to turn it off.
@@ -49,7 +49,12 @@ export function createAgent({ store, tools, config, projectRoot }) {
   const thinkingSetting = ["minimal", "low", "medium", "high"].includes(thinkingRaw) ? thinkingRaw : "";
   let thinkingEnabled = !!thinkingSetting;
 
+  // Pause/stop hotkey support: a turn checks this counter between steps and stops when it changes.
   const toolList = `${Object.entries(tools).map(([n, t]) => `${n}: ${t.description}`).join("\n")}`;
+  // Pause/stop hotkey support: a turn checks this counter between steps and stops when it changes.
+  // The same counter is shared with the tools, so virtual_cursor can stop between its steps too.
+  const stopControl = control && typeof control === "object" ? control : { epoch: 0 };
+  if (typeof stopControl.epoch !== "number") stopControl.epoch = 0;
 
   function systemInstruction() {
     const memories = store.memory().slice(0, 20);
@@ -198,12 +203,24 @@ export function createAgent({ store, tools, config, projectRoot }) {
     }
 
     const actions = toActions(calls.filter((p) => p.tool), results.filter((_, i) => calls[i].tool));
-    const next = await continueLoop(contents, depth + 1, opts);
+    if (stopControl.epoch !== (opts.stopEpoch ?? stopControl.epoch)) {
+      return { ok: true, text: "Stopped. Say continue to go on.", actions, stopped: true };
+    }
+    let next;
+    try {
+      next = await continueLoop(contents, depth + 1, opts);
+    } catch (e) {
+      // Keep the steps already done on the error, so a failed turn can save its state for "continue".
+      if (e && typeof e === "object") e.actions = [...actions, ...(Array.isArray(e.actions) ? e.actions : [])];
+      throw e;
+    }
     return { ...next, actions: [...actions, ...(next.actions || [])] };
   }
 
   /** Continue the loop after the tool results are appended. */
   async function continueLoop(contents, depth = 0, opts = {}) {
+    const myEpoch = opts.stopEpoch ?? stopControl.epoch;
+    if (stopControl.epoch !== myEpoch) return { ok: true, text: "Stopped. Say continue to go on.", actions: [], stopped: true };
     if (depth >= MAX_STEPS) return { ok: true, text: `I reached my limit of ${MAX_STEPS} steps, so the task is not finished. Say continue and I will go on.`, actions: [] };
     let parts;
     try {
@@ -214,6 +231,8 @@ export function createAgent({ store, tools, config, projectRoot }) {
       }
       throw e;
     }
+    // The stop hotkey was pressed while Gemini was thinking: do not run the next steps.
+    if (stopControl.epoch !== myEpoch) return { ok: true, text: "Stopped. Say continue to go on.", actions: [], stopped: true };
     const functionCalls = parts.filter((p) => p.functionCall);
     const text = partsToText(parts);
     if (!functionCalls.length) return { ok: true, text: text || "I have no reply for that.", actions: [] };
@@ -396,6 +415,22 @@ export function createAgent({ store, tools, config, projectRoot }) {
     return "Hello. JARVIS is online. How can I help with your PC?";
   }
 
+  /** A Gemini failure is still a reply: it keeps the finished steps and tells the user to say continue. */
+  function failureReply(e) {
+    const actions = Array.isArray(e?.actions) ? e.actions : [];
+    const errText = e instanceof Error ? e.message : String(e || "Gemini error.");
+    const done = [...new Set(actions.map((a) => a.tool).filter(Boolean))];
+    const progress = done.length ? ` Steps already done: ${done.join(", ")}.` : "";
+    const hint = /continue/i.test(errText) ? "" : " Say continue to go on.";
+    return {
+      ok: true,
+      text: `${errText}${progress}${hint}`,
+      actions,
+      failed: true,
+      errorCode: e?.code || "GEMINI_ERROR",
+    };
+  }
+
   async function message(text, history = [], opts = {}) {
     const clean = String(text || "").trim().slice(0, 4000);
     if (!clean) throw new Error("Message is empty.");
@@ -413,14 +448,22 @@ export function createAgent({ store, tools, config, projectRoot }) {
       // Tell Gemini which tools ran in earlier turns, so "continue" picks up the same task.
       const steps = Array.isArray(h.meta?.actions) ? h.meta.actions.map((a) => a.tool).filter(Boolean) : [];
       const note = steps.length ? `\n[tools used: ${steps.join(", ")}]` : "";
+      // A failed or stopped turn must say the task is unfinished, so "continue" resumes it.
+      const failNote = h.meta?.stopped
+        ? "\n[the task was stopped by the user and is not finished. When the user says continue, resume it from these steps and do not start over.]"
+        : h.meta?.failed
+          ? `\n[previous attempt failed${h.meta.errorCode ? ` (${h.meta.errorCode})` : ""}; the task is not finished. When the user says continue, resume it from these steps and do not start over.]`
+          : "";
       return {
         role: h.role === "assistant" ? "model" : "user",
-        parts: [{ text: String(h.text).slice(0, 1000) + note }],
+        parts: [{ text: String(h.text).slice(0, 1000) + note + failNote }],
       };
     });
     contents.push({ role: "user", parts: [{ text: clean }] });
+    // Each turn keeps the stop counter at its start, so a stop press stops only turns that are running now.
+    const turnOpts = { ...opts, stopEpoch: stopControl.epoch };
     try {
-      return await continueLoop(contents, 0, opts);
+      return await continueLoop(contents, 0, turnOpts);
     } catch (e) {
       if (e && e.code === "GEMINI_AUTH") {
         const fb = await offlineTurn(clean, opts);
@@ -429,12 +472,14 @@ export function createAgent({ store, tools, config, projectRoot }) {
         }
         return { ok: true, text: "Gemini rejected the API key. Put a valid GEMINI_API_KEY in jarvis/.env and restart JARVIS. Simple local commands still work.", actions: [] };
       }
-      throw e;
+      return failureReply(e);
     }
   }
 
   return {
     message,
+    /** Stop every task that is running now, between steps. The next user message runs normally. */
+    stopTask() { stopControl.epoch++; return stopControl.epoch; },
     ai: apiKey ? "gemini" : "offline",
     model: apiKey ? model : "local-parser",
   };

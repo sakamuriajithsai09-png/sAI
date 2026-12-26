@@ -166,7 +166,9 @@ function formatStatus() {
   };
 }
 
-export function createTools(store) {
+export function createTools(store, control) {
+  // Shared stop counter from the server (stop hotkey). When it changes, running tools stop between steps.
+  const stopControl = control && typeof control === "object" ? control : { epoch: 0 };
   const tools = {
     get_current_time: {
       description: "Get the current local date and time on this Windows PC.",
@@ -389,7 +391,7 @@ export function createTools(store) {
     },
 
     virtual_cursor: {
-      description: "Virtual cursor: control the real mouse and keyboard on this Windows PC through Python 3. Runs at once, with all permissions. Send MANY steps in one call to finish a large task fast. Each step is an object with op: move {x,y}; click {x?,y?,button?:left|right|middle,count?}; double_click {x?,y?}; right_click {x?,y?}; click_text {text: control name, controlType?: button|link|tab|menuitem|checkbox|radiobutton|text, window?, index?} (finds the control with Windows UI Automation, uses the control's own Invoke action when it has one, otherwise clicks its center); double_click_text {text, controlType?}; type_in {text?: name of the field (empty = first text field), value: text to enter, controlType?: field (default: edit or document), replace?: true, window?, index?} (sets the value directly with UI Automation, checks the value, and types with the keyboard as fallback or when replace is false; text over 80 characters pastes through the clipboard); click_ref {ref} / invoke_ref {ref} / double_click_ref {ref} / type_in_ref {ref, value, replace?} (act on a control found earlier by find_ui; refs look like e12); restore_window {window?} / focus_window {window?} / activate_window {window?} (restore a minimized window and bring it to the front before acting); wait_for {text?, controlType?, window?, gone?: false, timeout?: ms, default 8000} (wait until a control or window appears, or until it is gone); drag {fromX,fromY,toX,toY,button?,ms?}; scroll {amount (notches, positive = up, negative = down), x?, y?}; type {text} (types into the focused window, any language, up to 3000 characters per step; split longer text; text over 80 characters pastes through the clipboard); key {keys:\"ctrl+s\" or \"enter\", times?}; wait {ms}; screenshot {} (saves the screen and sends it back to you as an image). Before it clicks, JARVIS brings the target window to the front and scrolls offscreen controls into view. Prefer click_text, type_in and refs over guessed x/y when the control has a name. When a control is not found, JARVIS searches again for about 2 seconds while the page or window finishes loading. After each click or key press it waits 0.12 seconds before the next step. For web forms and quizzes, click the answer option with click_text, take a screenshot to check it is selected, then click NEXT or SUBMIT with click_text. Use only the browser window (clicks and typing) for websites; do not send direct HTTP requests to the site. A window that runs as administrator cannot be controlled unless JARVIS runs as administrator; the error says so. Coordinates are screen pixels. Batch steps in order: open_app, wait, type_in, click_text, screenshot. Max 160 steps.",
+      description: "Virtual cursor: control the real mouse and keyboard on this Windows PC through Python 3. Runs at once, with all permissions. Send MANY steps in one call to finish a large task fast. Each step is an object with op: move {x,y}; click {x?,y?,button?:left|right|middle,count?}; double_click {x?,y?}; right_click {x?,y?}; click_text {text: control name, controlType?: button|link|tab|menuitem|checkbox|radiobutton|text, window?, index?} (finds the control with Windows UI Automation, uses the control's own Invoke action when it has one, otherwise clicks its center); double_click_text {text, controlType?}; type_in {text?: name of the field (empty = first text field), value: text to enter, controlType?: field (default: edit or document), replace?: true, window?, index?} (sets the value directly with UI Automation, checks the value, and types with the keyboard as fallback or when replace is false; text over 80 characters pastes through the clipboard); click_ref {ref} / invoke_ref {ref} / double_click_ref {ref} / type_in_ref {ref, value, replace?} (act on a control found earlier by find_ui; refs look like e12); restore_window {window?} / focus_window {window?} / activate_window {window?} (restore a minimized window and bring it to the front before acting); wait_for {text?, controlType?, window?, gone?: false, timeout?: ms, default 8000} (wait until a control or window appears, or until it is gone); drag {fromX,fromY,toX,toY,button?,ms?}; scroll {amount (notches, positive = up, negative = down), x?, y?}; type {text} (types into the focused window, any language, up to 3000 characters per step; split longer text; text over 80 characters pastes through the clipboard); key {keys:\"ctrl+s\" or \"enter\", times?}; wait {ms}; screenshot {} (saves the screen and sends it back to you as an image). Before it clicks, JARVIS brings the target window to the front, draws a cyan highlight frame around that app window, and scrolls offscreen controls into view. Mouse moves are smooth and land on the exact pixel. Press Ctrl+Alt+P to stop the task between steps. Prefer click_text, type_in and refs over guessed x/y when the control has a name. When a control is not found, JARVIS searches again for about 2 seconds while the page or window finishes loading. After each click or key press it waits 0.12 seconds before the next step. For web forms and quizzes, click the answer option with click_text, take a screenshot to check it is selected, then click NEXT or SUBMIT with click_text. Use only the browser window (clicks and typing) for websites; do not send direct HTTP requests to the site. A window that runs as administrator cannot be controlled unless JARVIS runs as administrator; the error says so. Coordinates are screen pixels. Batch steps in order: open_app, wait, type_in, click_text, screenshot. Max 160 steps.",
       parameters: {
         type: "OBJECT",
         properties: {
@@ -430,10 +432,25 @@ export function createTools(store) {
         const steps = Array.isArray(args?.steps) ? args.steps : [];
         if (!steps.length) return { ok: false, error: "Give at least one step." };
         if (steps.length > 160) return { ok: false, error: "Use 160 steps or fewer per call." };
+        // Stop flag file: Python checks it before each cursor step, so the stop hotkey works inside a long batch.
+        const startEpoch = stopControl.epoch;
+        const stopped = () => stopControl.epoch !== startEpoch;
+        if (stopped()) return { ok: false, stopped: true, error: "Stopped by the user.", done: 0 };
         if (steps.some((s) => s && UI_OPS.has(String(s.op || "").toLowerCase()))) await ensureUiReady();
         const dir = path.join(workspaceRoot(HOME), "screenshots");
         fs.mkdirSync(dir, { recursive: true });
-        const res = await runPython("cursor", { steps, screenshotDir: dir }, 120000);
+        const stopFile = path.join(os.tmpdir(), `jarvis-stop-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.flag`);
+        const watcher = setInterval(() => {
+          if (stopped()) { try { fs.writeFileSync(stopFile, "1"); } catch {} }
+        }, 40);
+        let res;
+        try {
+          res = await runPython("cursor", { steps, screenshotDir: dir, stopFile }, 120000);
+        } finally {
+          clearInterval(watcher);
+          try { fs.unlinkSync(stopFile); } catch {}
+        }
+        if (res.stopped) return { ok: false, stopped: true, error: res.error || "Stopped by the user.", done: res.done ?? 0 };
         if (!res.ok) return { ok: false, error: res.error || "The cursor action failed.", done: res.done ?? 0 };
         return { ok: true, done: res.done, screenshots: res.screenshots || [], cursor: res.cursor, ...(res.imagePath ? { imagePath: res.imagePath } : {}) };
       },
