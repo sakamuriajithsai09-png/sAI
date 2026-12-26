@@ -158,6 +158,30 @@ if (-not $NoZip) {
     }
 }
 
+# Standalone uninstaller as an .exe: stops JARVIS, removes autostart and shortcut, deletes the installed folder.
+if (-not $NoZip) {
+    $ucs = Join-Path $root 'installer\JarvisUninstallExe.cs'
+    $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if (-not (Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+    if (-not (Test-Path -LiteralPath $ucs) -or -not (Test-Path -LiteralPath $csc)) {
+        Write-Host 'Skipped Uninstall.exe: installer\JarvisUninstallExe.cs or csc.exe not found.' -ForegroundColor Yellow
+    } else {
+        $unexe = Join-Path $OutDir 'Uninstall.exe'
+        if (Test-Path -LiteralPath $unexe) { Remove-Item -LiteralPath $unexe -Force }
+        $uargs = @('/nologo', '/target:exe', '/optimize+', '/r:System.Management.dll', ('/out:' + $unexe))
+        $ico = Join-Path $root 'agent\data\jarvis.ico'
+        if (Test-Path -LiteralPath $ico) { $uargs += ('/win32icon:' + $ico) }
+        $uargs += $ucs
+        & $csc @uargs
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $unexe)) {
+            Write-Host 'Uninstall.exe was not built.' -ForegroundColor Yellow
+        } else {
+            $usize = [math]::Round((Get-Item -LiteralPath $unexe).Length / 1KB, 1)
+            Write-Host "Uninstall exe: $unexe ($usize KB)"
+        }
+    }
+}
+
 Write-Host ''
 if (Test-Path -LiteralPath (Join-Path $OutDir 'JARVIS-Setup.cmd')) {
     Write-Host 'Done. Share JARVIS-Setup.exe or JARVIS-Setup.cmd (one file). The receiver double-clicks it and follows the prompts.' -ForegroundColor Cyan

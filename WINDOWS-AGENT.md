@@ -175,6 +175,7 @@ The script builds these things in `publish\`:
 - `JARVIS-Setup.exe` — one setup program to download and double-click. It unpacks the files to `%LOCALAPPDATA%\Programs\JARVIS` and starts the installer. Old files are replaced; `.env` and `agent\data` stay.
 - `JARVIS-Setup.cmd` — the same one-file setup as a script.
 - `JARVIS-Setup.zip` — the same package as a zip file.
+- `Uninstall.exe` — removes JARVIS from a PC. It stops JARVIS, removes the autostart setting and the Desktop shortcut, and deletes `%LOCALAPPDATA%\Programs\JARVIS` (program files, `.env` and agent data). Files in `JARVIS Workspace` stay.
 - `JARVIS\` — the package folder.
 
 The package holds only the files JARVIS needs at run time: no logs, history, memory, pairing token or Gemini API key. Add `-OutDir <folder>` to write the package to another folder. Add `-NoSingle` to skip `JARVIS-Setup.cmd`.
