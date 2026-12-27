@@ -8,8 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $isNvidia = ($Provider -eq 'nemotron')
 $title = if ($isNvidia) { 'JARVIS - NVIDIA Nemotron API key' } else { 'JARVIS - Gemini API key' }
-$intro = if ($isNvidia) { "Paste your NVIDIA API key, then click Check and save.`nJARVIS checks the key with NVIDIA and uses Nemotron first, with Gemini as the fallback." } else { "Paste your Gemini API key, then click Check and save.`nJARVIS checks the key with Google and uses Gemini as the fallback when Nemotron fails." }
-$linkText = if ($isNvidia) { 'Get a free key at https://build.nvidia.com (open a Nemotron model, click Generate API Key)' } else { 'Get a free key at https://aistudio.google.com/apikey' }
+$intro = if ($isNvidia) { "NVIDIA Nemotron is the main model. Paste your key, then click Check and save.`n1. Open https://build.nvidia.com and sign in.`n2. Open a Nemotron model and click Generate API Key. Copy the key." } else { "Gemini is optional. It is the fallback when Nemotron fails. Paste your key, then click Check and save.`n1. Open https://aistudio.google.com/apikey and sign in.`n2. Click Create API key. Copy the key." }
+$linkText = if ($isNvidia) { 'Open https://build.nvidia.com' } else { 'Open https://aistudio.google.com/apikey' }
 $linkUrl = if ($isNvidia) { 'https://build.nvidia.com' } else { 'https://aistudio.google.com/apikey' }
 $checking = if ($isNvidia) { 'Checking the key with NVIDIA...' } else { 'Checking the key with Google...' }
 Add-Type -AssemblyName System.Windows.Forms
@@ -22,7 +22,7 @@ if (-not $node) { $node = 'node' }
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = $title
-$form.ClientSize = New-Object System.Drawing.Size(540, 290)
+$form.ClientSize = New-Object System.Drawing.Size(540, 316)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
@@ -33,44 +33,44 @@ $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 $lbl = New-Object System.Windows.Forms.Label
 $lbl.Text = $intro
 $lbl.Location = New-Object System.Drawing.Point(16, 14)
-$lbl.Size = New-Object System.Drawing.Size(508, 46)
+$lbl.Size = New-Object System.Drawing.Size(508, 72)
 $form.Controls.Add($lbl)
 
 $lnk = New-Object System.Windows.Forms.LinkLabel
 $lnk.Text = $linkText
-$lnk.Location = New-Object System.Drawing.Point(16, 62)
+$lnk.Location = New-Object System.Drawing.Point(16, 90)
 $lnk.Size = New-Object System.Drawing.Size(508, 22)
 $lnk.Add_LinkClicked({ try { Start-Process $linkUrl } catch {} })
 $form.Controls.Add($lnk)
 
 $box = New-Object System.Windows.Forms.TextBox
-$box.Location = New-Object System.Drawing.Point(16, 92)
+$box.Location = New-Object System.Drawing.Point(16, 118)
 $box.Size = New-Object System.Drawing.Size(508, 28)
 $box.UseSystemPasswordChar = $true
 $form.Controls.Add($box)
 
 $chk = New-Object System.Windows.Forms.CheckBox
 $chk.Text = 'Show key'
-$chk.Location = New-Object System.Drawing.Point(16, 126)
+$chk.Location = New-Object System.Drawing.Point(16, 152)
 $chk.Size = New-Object System.Drawing.Size(140, 24)
 $chk.Add_CheckedChanged({ $box.UseSystemPasswordChar = -not $chk.Checked })
 $form.Controls.Add($chk)
 
 $msg = New-Object System.Windows.Forms.Label
-$msg.Location = New-Object System.Drawing.Point(16, 158)
+$msg.Location = New-Object System.Drawing.Point(16, 184)
 $msg.Size = New-Object System.Drawing.Size(508, 70)
 $msg.Text = ''
 $form.Controls.Add($msg)
 
 $save = New-Object System.Windows.Forms.Button
 $save.Text = 'Check and save'
-$save.Location = New-Object System.Drawing.Point(314, 244)
+$save.Location = New-Object System.Drawing.Point(314, 270)
 $save.Size = New-Object System.Drawing.Size(126, 32)
 $form.Controls.Add($save)
 
 $cancel = New-Object System.Windows.Forms.Button
 $cancel.Text = 'Cancel'
-$cancel.Location = New-Object System.Drawing.Point(446, 244)
+$cancel.Location = New-Object System.Drawing.Point(446, 270)
 $cancel.Size = New-Object System.Drawing.Size(78, 32)
 $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
 $form.Controls.Add($cancel)

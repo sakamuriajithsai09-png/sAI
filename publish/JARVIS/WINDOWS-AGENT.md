@@ -87,10 +87,15 @@ A screenshot for JARVIS to look at is saved in `JARVIS Workspace/screenshots` as
 ## Start it
 
 1. Install Node.js 20 or newer and Python 3 (from https://www.python.org/downloads/).
-2. Get a free Gemini API key at https://aistudio.google.com/apikey . Optional: get a free NVIDIA Nemotron key at https://build.nvidia.com (open a Nemotron model, click Generate API Key).
-3. In the `jarvis` folder run `node agent/set-key.mjs`. Paste the key at the hidden prompt. The script checks it with Google and saves it as `GEMINI_API_KEY` in `jarvis/.env`. For Nemotron run `node agent/set-key.mjs --provider nemotron`; it checks the key with NVIDIA and saves it as `NVIDIA_API_KEY`. You can also edit `jarvis/.env` by hand.
-4. Double-click `JARVIS.cmd` in the `jarvis` folder, or run `Start-JARVIS.ps1` in PowerShell. JARVIS starts in the system tray and no console window opens.
-5. Press `Ctrl+Alt+J` in any app to open the console at `http://127.0.0.1:8765/`. It shows `AI: gemini-3.5-flash-lite` and `Runtime: Python 3.x`.
+2. Get a free NVIDIA Nemotron API key (main model):
+   1. Open https://build.nvidia.com in your browser.
+   2. Sign in, or create a free NVIDIA account.
+   3. Open a Nemotron model, for example `nvidia/nemotron-3.5-lightning-30b-a3b`.
+   4. Click **Generate API Key** and copy the key.
+3. Optional fallback: get a free Gemini API key at https://aistudio.google.com/apikey (sign in, click **Create API key**, copy the key). JARVIS uses Gemini only when Nemotron fails. Without a Gemini key, JARVIS uses Nemotron alone.
+4. In the `jarvis` folder run `node agent/set-key.mjs --provider nemotron`. Paste the key at the hidden prompt. The script checks it with NVIDIA and saves it as `NVIDIA_API_KEY` in `jarvis/.env`. For the optional Gemini key run `node agent/set-key.mjs`; it checks the key with Google and saves it as `GEMINI_API_KEY`. You can also edit `jarvis/.env` by hand.
+5. Double-click `JARVIS.cmd` in the `jarvis` folder, or run `Start-JARVIS.ps1` in PowerShell. JARVIS starts in the system tray and no console window opens.
+6. Press `Ctrl+Alt+J` in any app to open the console at `http://127.0.0.1:8765/`. It shows `AI: nvidia/nemotron-3.5-lightning-30b-a3b` and `Runtime: Python 3.x`.
 
 Data stays local in `jarvis/agent/data/` (history, memory, and a random pairing token in `agent.config.json`).
 
@@ -106,9 +111,9 @@ The tray app is `agent/tray.py` (Python 3, standard library only; Pillow is opti
   - `Open JARVIS` — same as the open hotkey.
   - `Voice command on/off` — same as the voice hotkey.
   - `Stop current task` — same as the pause hotkey. Stops the running task between steps.
-  - Agent status line — online or offline, model, `+ Nemotron` when a fallback key is saved, and Python version.
-  - `Change Gemini API key...` — opens a small window to paste, check and save a Gemini key.
-  - `Change NVIDIA (Nemotron) API key...` — the same window for the NVIDIA fallback key.
+  - Agent status line — online or offline, model, `+ fallback <model>` when a Gemini key is saved, and Python version.
+  - `Change NVIDIA (Nemotron) API key...` — opens a small window to paste, check and save the main NVIDIA Nemotron key.
+  - `Change Gemini API key...` — the same window for the optional Gemini fallback key.
   - `Start with Windows` — starts JARVIS at sign-in. This writes the value `JARVIS` to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
   - `Restart agent` — stops and starts the local agent.
   - `Quit JARVIS` — removes the tray icon and stops the agent that the tray started.

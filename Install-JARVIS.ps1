@@ -89,7 +89,8 @@ function Read-Hidden([string]$Prompt) {
 function Set-ProviderKey([string]$Provider, [string]$Label, [string]$Url, [string[]]$Before) {
     Write-Host ''
     if ($Before) { $Before | ForEach-Object { Write-Host $_ } }
-    Write-Host "Get a key at $Url (copy it from there)."
+    else { Write-Host "Get a key at $Url (copy it from there)." }
+    Write-Host ''
     while ($true) {
         Write-Host ''
         $ans = Read-Hidden "Paste your $Label API key here and press Enter (or type skip)"
@@ -119,6 +120,22 @@ function Test-EnvKey([string]$Name) {
 }
 
 # 3. NVIDIA Nemotron key. This is the main model.
+$nemotronHelp = @(
+    'JARVIS uses a free NVIDIA Nemotron key as the main model.',
+    'How to get the key:',
+    '  1. Open https://build.nvidia.com in your browser.',
+    '  2. Sign in, or create a free NVIDIA account.',
+    '  3. Open a Nemotron model, for example nvidia/nemotron-3.5-lightning-30b-a3b.',
+    '  4. Click Generate API Key and copy the key.',
+    'If you do not want a key now, type skip. You can add it later from the JARVIS tray menu.'
+)
+$geminiHelp = @(
+    'Gemini is optional. JARVIS uses it only as the fallback when Nemotron fails.',
+    'How to get the key:',
+    '  1. Open https://aistudio.google.com/apikey in your browser.',
+    '  2. Sign in with a Google account.',
+    '  3. Click Create API key and copy the key.'
+)
 $nemotronOk = $false
 if (-not $fail) {
     if ($NvidiaKey) {
@@ -134,12 +151,12 @@ if (-not $fail) {
         } else {
             Write-Host 'The saved NVIDIA key does not work. Enter a new one.' -ForegroundColor Yellow
             $checkNv | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
-            $nemotronOk = Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' @('A free NVIDIA Nemotron key is the main model. Open https://build.nvidia.com, sign in, open a Nemotron model and click Generate API Key.')
+            $nemotronOk = Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' $nemotronHelp
         }
     } elseif ($SkipKey) {
         Write-Host 'Skipped the NVIDIA Nemotron API key. Local command mode only.'
     } else {
-        $nemotronOk = Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' @('JARVIS uses a free NVIDIA Nemotron key as the main model. Open https://build.nvidia.com, sign in, open a Nemotron model and click Generate API Key.')
+        $nemotronOk = Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' $nemotronHelp
     }
 }
 
@@ -156,20 +173,23 @@ if (-not $fail) {
         } else {
             Write-Host 'The saved Gemini key does not work. Enter a new one.' -ForegroundColor Yellow
             $check | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
-            [void](Set-ProviderKey 'gemini' 'Gemini' 'https://aistudio.google.com/apikey' @('A free Google Gemini key works as the fallback when Nemotron fails.'))
+            [void](Set-ProviderKey 'gemini' 'Gemini' 'https://aistudio.google.com/apikey' $geminiHelp)
         }
     } elseif ($SkipKey) {
         Write-Host 'Skipped the Gemini API key.'
     } else {
         $addGemini = $false
         if (-not $nemotronOk) {
+            Write-Host ''
+            Write-Host 'The Nemotron key is not saved. A Gemini key is then the only model, and it is optional.' -ForegroundColor Yellow
+            Write-Host 'You can also type skip. JARVIS then runs in local command mode only.'
             $addGemini = $true
         } else {
-            $ans = Read-Host 'Add a free Gemini API key as the fallback when Nemotron fails? (y/N)'
+            $ans = Read-Host 'Add an optional Gemini API key as the fallback when Nemotron fails? (y/N)'
             if ($ans -match '^[yY]') { $addGemini = $true }
         }
         if ($addGemini) {
-            [void](Set-ProviderKey 'gemini' 'Gemini' 'https://aistudio.google.com/apikey' @('A free Google Gemini key is the fallback when Nemotron fails.'))
+            [void](Set-ProviderKey 'gemini' 'Gemini' 'https://aistudio.google.com/apikey' $geminiHelp)
         }
     }
 }

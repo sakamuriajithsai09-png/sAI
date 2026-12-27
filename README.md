@@ -33,7 +33,7 @@ Double-click `JARVIS.cmd`. See [WINDOWS-AGENT.md](WINDOWS-AGENT.md) for setup, v
 
 All tools and permissions are granted, so every action runs at once with no approval prompt: opening apps and websites, reading and writing files (in `JARVIS Workspace`, Documents, Desktop, Downloads or Home), running Python scripts, clicking, typing, pressing keys, dragging, locking the PC, volume, media and saving memories. The policy still blocks clearly destructive Python commands. In Gemini mode, what JARVIS reads (including screenshots) is sent to Google.
 
-The agent needs `GEMINI_API_KEY` in `.env` for full conversation. Without it, only simple local commands work. Optional: `NVIDIA_API_KEY` adds NVIDIA Nemotron as a fallback when the Gemini key fails.
+The agent uses `NVIDIA_API_KEY` in `.env` for NVIDIA Nemotron, the main model. Optional: `GEMINI_API_KEY` adds Google Gemini as the fallback when Nemotron fails. Without either key, only simple local commands work.
 
 ## Development
 
