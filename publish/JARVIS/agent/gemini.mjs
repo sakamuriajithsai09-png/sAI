@@ -57,7 +57,7 @@ export function geminiErrorInfo(status, bodyText) {
     return { code: "GEMINI_AUTH", auth: true, status, detail, short: "Gemini blocked this API key because Google reported it as leaked. Create a new key at https://aistudio.google.com/apikey and enter it again." };
   }
   if (status === 401 || /API_KEY_INVALID|API_KEY_EXPIRED|API key not valid|API key expired/i.test(all)) {
-    return { code: "GEMINI_AUTH", auth: true, status, detail, short: "Gemini rejected the API key: it is not valid or it has expired." };
+    return { code: "GEMINI_AUTH", auth: true, status, detail, short: `Gemini rejected the API key: it is not valid or it has expired.${detail ? ` Google said: ${detail.slice(0, 180)}` : ""}` };
   }
   if (/SERVICE_DISABLED|has not been used in project|it is disabled|Generative Language API/i.test(all)) {
     return { code: "GEMINI_API_DISABLED", auth: false, status, detail, short: "The Google project of this API key does not have the Gemini API turned on. Turn on the Generative Language API for that project, or create a new key at https://aistudio.google.com/apikey and enter it again." };
@@ -66,7 +66,7 @@ export function geminiErrorInfo(status, bodyText) {
     return { code: "GEMINI_REGION", auth: false, status, detail, short: "Google does not offer the Gemini API in this country or network region." };
   }
   if (/PERMISSION_DENIED|caller does not have permission/i.test(all)) {
-    return { code: "GEMINI_AUTH", auth: true, status, detail, short: "Google denied this API key access. Check that the key is active and that the Gemini API is turned on for its project." };
+    return { code: "GEMINI_AUTH", auth: true, status, detail, short: `Google denied this API key access. Check that the key is active and that the Gemini API is turned on for its project.${detail ? ` Google said: ${detail.slice(0, 180)}` : ""}` };
   }
   if (status === 404 || /NOT_FOUND/.test(statusField)) {
     return { code: "GEMINI_MODEL", auth: false, status, detail, short: "This Gemini model is not available for this API key." };
@@ -510,7 +510,8 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
         if (fb.actions.length) {
           return { ...fb, text: `${fb.text}\n\nNote: ${e.message} So I used local command mode.` };
         }
-        return { ok: true, text: `${e.message} Put a valid GEMINI_API_KEY in jarvis/.env and restart JARVIS. Simple local commands still work.`, actions: [] };
+        const envFile = path.join(projectRoot, ".env");
+        return { ok: true, text: `${e.message} Put a valid GEMINI_API_KEY in ${envFile} and restart JARVIS. Simple local commands still work.`, actions: [] };
       }
       return failureReply(e);
     }

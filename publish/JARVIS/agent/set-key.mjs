@@ -82,7 +82,23 @@ function saveKey(key) {
   fs.writeFileSync(ENV_FILE, lines.join("\n").replace(/\n*$/, "\n"), "utf8");
 }
 
-const key = process.argv[2]?.trim() || await askHidden("Paste your Gemini API key (hidden): ");
+const firstArg = process.argv[2]?.trim();
+// Check the key already saved in .env, without saving it again. Exit 0 if it works.
+if (firstArg === "--check") {
+  let saved = "";
+  try {
+    const text = fs.readFileSync(ENV_FILE, "utf8");
+    const line = text.split(/\r?\n/).find((l) => /^\s*GEMINI_API_KEY\s*=/.test(l));
+    if (line) saved = line.split("=").slice(1).join("=").trim().replace(/^["']|["']$/g, "");
+  } catch {}
+  if (!saved) { console.error("FAILED: no key is saved in .env."); process.exit(1); }
+  console.log("Checking the saved key with Google…");
+  const checked = await checkKey(saved);
+  if (!checked.ok) { console.error(`FAILED: ${checked.error}`); process.exit(1); }
+  console.log(`OK: the saved key works with ${MODEL}.`);
+  process.exit(0);
+}
+const key = firstArg || await askHidden("Paste your Gemini API key (hidden): ");
 if (!key) { console.error("No key entered."); process.exit(1); }
 console.log("Checking the key with Google…");
 const result = await checkKey(key);

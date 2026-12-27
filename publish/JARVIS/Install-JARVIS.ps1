@@ -83,16 +83,28 @@ if (-not $fail) {
             if ($line -match '^\s*GEMINI_API_KEY\s*=\s*\S+') { $hasKey = $true }
         }
     }
+    $askKey = $false
     if ($GeminiKey) {
         & node $setKey $GeminiKey
         if ($LASTEXITCODE -ne 0) {
             Write-Host 'The key was not saved. Simple local commands still work without a key.' -ForegroundColor Yellow
         }
     } elseif ($hasKey) {
-        Write-Host 'Gemini API key already saved in .env.'
+        Write-Host 'Checking the Gemini API key saved in .env...'
+        $check = & node $setKey --check 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host 'The saved key works.'
+        } else {
+            Write-Host 'The saved key does not work. Enter a new key.' -ForegroundColor Yellow
+            $check | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
+            $askKey = $true
+        }
     } elseif ($SkipKey) {
         Write-Host 'Skipped the Gemini API key. Local command mode only.'
     } else {
+        $askKey = $true
+    }
+    if ($askKey) {
         Write-Host ''
         Write-Host 'JARVIS needs your own free Google Gemini API key for full conversation.'
         Write-Host 'Get a key at https://aistudio.google.com/apikey (copy it from there).'
