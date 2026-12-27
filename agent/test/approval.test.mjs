@@ -235,6 +235,45 @@ test("an invalid Gemini key still falls back to local command mode with the real
   assert.match(done.text, /local command mode/);
 });
 
+test("an invalid Gemini key with no NVIDIA key says the Nemotron fallback is off", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  delete process.env.NVIDIA_API_KEY;
+  process.env.GEMINI_API_KEY = "test-key";
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 400,
+    headers: new Headers(),
+    text: async () => '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}',
+  });
+  const tools = createTools({ addMemory() {} });
+  for (const [name, tool] of Object.entries(tools)) tool.run = async () => ({ ok: true, launched: "notepad" });
+  const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent" });
+  const done = await agent.message("open notepad and write a story about a funny man");
+  assert.match(done.text, /No NVIDIA_API_KEY is saved/);
+  assert.match(done.text, /Change NVIDIA \(Nemotron\) API key/);
+});
+
+test("a key saved to .env works without a restart", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-env-"));
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.NVIDIA_API_KEY;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: "Live key works." } }] }) });
+  try {
+    const agent = createAgent({ store: { memory: () => [] }, tools: createTools({ addMemory() {} }), config: {}, projectRoot: dir });
+    assert.equal(agent.ai, "offline");
+    fs.writeFileSync(path.join(dir, ".env"), "NVIDIA_API_KEY=nvapi-test-key\n");
+    assert.equal(agent.ai, "nemotron");
+    const done = await agent.message("tell me a fun fact about space");
+    assert.equal(done.text, "Live key works.");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("when the Gemini key fails, Nemotron answers as the fallback", async () => {
   delete process.env.JARVIS_GEMINI_OFFLINE;
   process.env.GEMINI_API_KEY = "test-key";

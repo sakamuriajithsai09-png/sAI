@@ -152,8 +152,7 @@ export function geminiErrorInfo(status, bodyText) {
 }
 
 export function createAgent({ store, tools, config, projectRoot, control }) {
-  const apiKey = loadGeminiKey(projectRoot);
-  const nemotronKey = loadNemotronKey(projectRoot);
+  // Keys are read from .env on every request, so a key saved from the tray works without a restart.
   const model = config.model || "gemini-3.5-flash-lite";
   const nemotronModel = String(process.env.JARVIS_NEMOTRON_MODEL || NEMOTRON_DEFAULT_MODEL).trim();
   // Low thinking keeps replies fast. Set JARVIS_THINKING_LEVEL=off to turn it off.
@@ -205,6 +204,7 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
   }
 
   async function callGemini(contents) {
+    const apiKey = loadGeminiKey(projectRoot);
     let lastError = "";
     let useThinking = thinkingEnabled;
     const models = [model, ...FALLBACK_MODELS].filter((m, i, a) => a.indexOf(m) === i);
@@ -322,6 +322,7 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
 
   // Fallback provider: NVIDIA Nemotron. It takes the same contents and returns parts in the Gemini shape.
   async function callNemotron(contents) {
+    const nemotronKey = loadNemotronKey(projectRoot);
     const body = { model: nemotronModel, messages: toOpenAiMessages(contents), temperature: 0.35, max_tokens: 2048, tools: toOpenAiTools(), tool_choice: "auto" };
     let lastError = "";
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -363,6 +364,8 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
 
   // Gemini first. When a NVIDIA_API_KEY is saved, Nemotron is the fallback when Gemini fails.
   async function callModel(contents) {
+    const apiKey = loadGeminiKey(projectRoot);
+    const nemotronKey = loadNemotronKey(projectRoot);
     if (!apiKey) return callNemotron(contents);
     try {
       return await callGemini(contents);
@@ -664,7 +667,7 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     const greeting = localGreeting(clean);
     if (greeting) return { ok: true, text: greeting, actions: [] };
     // Short recent history keeps the request small, so the reply starts faster.
-    if (!apiKey && !nemotronKey) return offlineTurn(clean, opts);
+    if (!loadGeminiKey(projectRoot) && !loadNemotronKey(projectRoot)) return offlineTurn(clean, opts);
     // Fast path: clear PC commands run locally in a few hundred ms, without a network round trip.
     if (isLocalFastPath(clean)) return offlineTurn(clean, opts);
     // The server saves the user message before it calls this function, so drop that copy to avoid sending it twice.
@@ -693,12 +696,20 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
       return await continueLoop(contents, 0, turnOpts);
     } catch (e) {
       if (e && e.auth) {
+        // Say which key is missing, so a missing fallback key is easy to see.
+        const hasGemini = !!loadGeminiKey(projectRoot);
+        const hasNemotron = !!loadNemotronKey(projectRoot);
+        const missing = !hasNemotron && hasGemini
+          ? " No NVIDIA_API_KEY is saved, so the Nemotron fallback is off. Add it from the tray menu: Change NVIDIA (Nemotron) API key..."
+          : !hasGemini && hasNemotron
+            ? " No GEMINI_API_KEY is saved."
+            : "";
         const fb = await offlineTurn(clean, opts);
         if (fb.actions.length) {
-          return { ...fb, text: `${fb.text}\n\nNote: ${e.message} So I used local command mode.` };
+          return { ...fb, text: `${fb.text}\n\nNote: ${e.message}${missing} So I used local command mode.` };
         }
         const envFile = path.join(projectRoot, ".env");
-        return { ok: true, text: `${e.message} Put a valid GEMINI_API_KEY or NVIDIA_API_KEY in ${envFile} and restart JARVIS. Simple local commands still work.`, actions: [] };
+        return { ok: true, text: `${e.message}${missing} Put a valid GEMINI_API_KEY or NVIDIA_API_KEY in ${envFile} and restart JARVIS. Simple local commands still work.`, actions: [] };
       }
       return failureReply(e);
     }
@@ -708,8 +719,8 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     message,
     /** Stop every task that is running now, between steps. The next user message runs normally. */
     stopTask() { stopControl.epoch++; return stopControl.epoch; },
-    ai: apiKey ? "gemini" : nemotronKey ? "nemotron" : "offline",
-    model: apiKey ? model : nemotronKey ? nemotronModel : "local-parser",
-    fallback: apiKey && nemotronKey ? nemotronModel : "",
+    get ai() { return loadGeminiKey(projectRoot) ? "gemini" : loadNemotronKey(projectRoot) ? "nemotron" : "offline"; },
+    get model() { return loadGeminiKey(projectRoot) ? model : loadNemotronKey(projectRoot) ? nemotronModel : "local-parser"; },
+    get fallback() { return loadGeminiKey(projectRoot) && loadNemotronKey(projectRoot) ? nemotronModel : ""; },
   };
 }
