@@ -8,7 +8,8 @@ The browser app cannot control Windows by itself. This folder adds a local agent
 - Acts on Windows through Python 3. All Windows actions run in `agent/win_actions.py` with the Python 3 standard library only. No extra Python packages are needed.
 - Opens a JARVIS console in an app window. The console has a chat box, voice command, read-aloud replies and a memory drawer.
 - Uses Google Gemini function calling to choose tools. Gemini understands and replies in English, Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, Urdu, and mixed-language messages.
-- Optional fallback: NVIDIA Nemotron (`NVIDIA_API_KEY` in `.env`, endpoint `https://integrate.api.nvidia.com/v1/chat/completions`, default model `nvidia/nemotron-3.5-lightning-30b-a3b`). When Gemini fails (bad key, quota, service error), JARVIS sends the same request and tools to Nemotron. If only `NVIDIA_API_KEY` is saved, Nemotron is used alone. Set another model name with `JARVIS_NEMOTRON_MODEL`.
+- Main model: NVIDIA Nemotron (`NVIDIA_API_KEY` in `.env`, endpoint `https://integrate.api.nvidia.com/v1/chat/completions`, default model `nvidia/nemotron-3.5-lightning-30b-a3b`). Set another model name with `JARVIS_NEMOTRON_MODEL`.
+- Fallback: Google Gemini (`GEMINI_API_KEY` in `.env`). When Nemotron fails (bad key, quota, service error), JARVIS sends the same request and tools to Gemini. If only `GEMINI_API_KEY` is saved, Gemini is used alone.
 - Without either key, a small local command parser still handles simple commands in English, Hindi, Telugu and Tamil (for example `नोटपैड खोलो`, `నోట్‌ప్యాడ్ తెరవండి`, `நோட்பேட் திற`).
 - Runs these tools on this PC. All permissions are granted, so every tool runs at once with no approval prompt:
 
@@ -191,7 +192,7 @@ The `.exe` is not signed. On a PC with Smart App Control turned on, Windows may 
 On the new PC:
 
 1. Double-click `JARVIS-Setup.exe` (or `JARVIS-Setup.cmd` if Windows blocks the `.exe`). To use the zip instead, unzip it and double-click `Install-JARVIS.cmd`.
-2. The installer checks Node.js 20 or newer and Python 3, then asks the user to paste their own Gemini API key. The installer checks the key with Google, saves it in `.env` on that PC, asks for autostart, makes a Desktop shortcut and starts JARVIS in the tray. A bad key is rejected and the installer asks again. Type `skip` to use local command mode only. It also checks a saved NVIDIA Nemotron key, and offers to add one as a fallback when Gemini fails.
+2. The installer checks Node.js 20 or newer and Python 3, then asks the user to paste their own Gemini API key. The installer checks the key with Google, saves it in `.env` on that PC, asks for autostart, makes a Desktop shortcut and starts JARVIS in the tray. A bad key is rejected and the installer asks again. Type `skip` to use local command mode only. It also checks a saved NVIDIA Nemotron key. Nemotron is the main model and Gemini is the fallback.
 3. The installer also runs without prompts: `powershell -NoProfile -ExecutionPolicy Bypass -File Install-JARVIS.ps1 -GeminiKey <key> -NvidiaKey <nvidia-key> -NoAutostart -NoShortcut -NoStart -NoPause`.
 
 ## Test it

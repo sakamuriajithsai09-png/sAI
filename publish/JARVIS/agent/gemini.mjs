@@ -33,7 +33,7 @@ export function loadNemotronKey(projectRoot) {
   return loadEnvKey(projectRoot, "NVIDIA_API_KEY");
 }
 
-// NVIDIA Nemotron on build.nvidia.com uses an OpenAI-compatible chat endpoint. This is the fallback provider.
+// NVIDIA Nemotron on build.nvidia.com uses an OpenAI-compatible chat endpoint. This is the main provider.
 export const NEMOTRON_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
 export const NEMOTRON_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
 
@@ -362,22 +362,22 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     throw err;
   }
 
-  // Gemini first. When a NVIDIA_API_KEY is saved, Nemotron is the fallback when Gemini fails.
+  // Nemotron first. When a GEMINI_API_KEY is saved, Gemini is the fallback when Nemotron fails.
   async function callModel(contents) {
     const apiKey = loadGeminiKey(projectRoot);
     const nemotronKey = loadNemotronKey(projectRoot);
-    if (!apiKey) return callNemotron(contents);
+    if (!nemotronKey) return callGemini(contents);
     try {
-      return await callGemini(contents);
+      return await callNemotron(contents);
     } catch (e) {
-      if (!nemotronKey) throw e;
-      console.log(`[nemotron] Gemini failed (${e?.code || "error"}); trying the Nemotron fallback`);
+      if (!apiKey) throw e;
+      console.log(`[nemotron] Nemotron failed (${e?.code || "error"}); trying the Gemini fallback`);
       try {
-        return await callNemotron(contents);
-      } catch (ne) {
-        const err = new Error(`${e?.message || "Gemini failed."} Nemotron fallback also failed: ${ne.message}`);
-        err.code = e?.code || ne.code;
-        if (e?.auth || ne?.auth) err.auth = true;
+        return await callGemini(contents);
+      } catch (ge) {
+        const err = new Error(`${e?.message || "Nemotron failed."} Gemini fallback also failed: ${ge.message}`);
+        err.code = e?.code || ge.code;
+        if (e?.auth || ge?.auth) err.auth = true;
         throw err;
       }
     }
@@ -699,10 +699,10 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
         // Say which key is missing, so a missing fallback key is easy to see.
         const hasGemini = !!loadGeminiKey(projectRoot);
         const hasNemotron = !!loadNemotronKey(projectRoot);
-        const missing = !hasNemotron && hasGemini
-          ? " No NVIDIA_API_KEY is saved, so the Nemotron fallback is off. Add it from the tray menu: Change NVIDIA (Nemotron) API key..."
-          : !hasGemini && hasNemotron
-            ? " No GEMINI_API_KEY is saved."
+        const missing = hasNemotron && !hasGemini
+          ? " No GEMINI_API_KEY is saved, so the Gemini fallback is off. Add it from the tray menu: Change Gemini API key..."
+          : !hasNemotron && hasGemini
+            ? " No NVIDIA_API_KEY is saved. Add it from the tray menu: Change NVIDIA (Nemotron) API key..."
             : "";
         const fb = await offlineTurn(clean, opts);
         if (fb.actions.length) {
@@ -719,8 +719,8 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     message,
     /** Stop every task that is running now, between steps. The next user message runs normally. */
     stopTask() { stopControl.epoch++; return stopControl.epoch; },
-    get ai() { return loadGeminiKey(projectRoot) ? "gemini" : loadNemotronKey(projectRoot) ? "nemotron" : "offline"; },
-    get model() { return loadGeminiKey(projectRoot) ? model : loadNemotronKey(projectRoot) ? nemotronModel : "local-parser"; },
-    get fallback() { return loadGeminiKey(projectRoot) && loadNemotronKey(projectRoot) ? nemotronModel : ""; },
+    get ai() { return loadNemotronKey(projectRoot) ? "nemotron" : loadGeminiKey(projectRoot) ? "gemini" : "offline"; },
+    get model() { return loadNemotronKey(projectRoot) ? nemotronModel : loadGeminiKey(projectRoot) ? model : "local-parser"; },
+    get fallback() { return loadNemotronKey(projectRoot) && loadGeminiKey(projectRoot) ? model : ""; },
   };
 }

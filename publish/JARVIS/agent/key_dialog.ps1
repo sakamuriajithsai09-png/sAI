@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $isNvidia = ($Provider -eq 'nemotron')
 $title = if ($isNvidia) { 'JARVIS - NVIDIA Nemotron API key' } else { 'JARVIS - Gemini API key' }
-$intro = if ($isNvidia) { "Paste your NVIDIA API key, then click Check and save.`nJARVIS checks the key with NVIDIA and uses Nemotron as a fallback when Gemini fails." } else { "Paste your Gemini API key, then click Check and save.`nJARVIS checks the key with Google before it saves it." }
+$intro = if ($isNvidia) { "Paste your NVIDIA API key, then click Check and save.`nJARVIS checks the key with NVIDIA and uses Nemotron first, with Gemini as the fallback." } else { "Paste your Gemini API key, then click Check and save.`nJARVIS checks the key with Google and uses Gemini as the fallback when Nemotron fails." }
 $linkText = if ($isNvidia) { 'Get a free key at https://build.nvidia.com (open a Nemotron model, click Generate API Key)' } else { 'Get a free key at https://aistudio.google.com/apikey' }
 $linkUrl = if ($isNvidia) { 'https://build.nvidia.com' } else { 'https://aistudio.google.com/apikey' }
 $checking = if ($isNvidia) { 'Checking the key with NVIDIA...' } else { 'Checking the key with Google...' }

@@ -1366,7 +1366,7 @@ def show_menu():
             if h.get("model"):
                 status += f" · {h['model']}"
             if h.get("fallback"):
-                status += " + Nemotron"
+                status += f" + fallback {h['fallback']}"
             if h.get("python"):
                 status += f" · Python {h['python']}"
         else:

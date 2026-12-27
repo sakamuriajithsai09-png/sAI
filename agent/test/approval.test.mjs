@@ -274,44 +274,59 @@ test("a key saved to .env works without a restart", async () => {
   }
 });
 
-test("when the Gemini key fails, Nemotron answers as the fallback", async () => {
+test("when the Nemotron key fails, Gemini answers as the fallback", async () => {
   delete process.env.JARVIS_GEMINI_OFFLINE;
   process.env.GEMINI_API_KEY = "test-key";
   process.env.NVIDIA_API_KEY = "nvapi-test-key";
   const calls = [];
-  let nv = 0;
+  let gm = 0;
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), init });
-    if (String(url).includes("generativelanguage")) {
-      return { ok: false, status: 400, headers: new Headers(), text: async () => '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}' };
+    if (String(url).includes("integrate.api.nvidia.com")) {
+      return { ok: false, status: 401, headers: new Headers(), text: async () => '{"error":{"code":401,"message":"Invalid API key."}}' };
     }
-    nv++;
-    if (nv === 1) return { ok: true, json: async () => ({ choices: [{ message: { role: "assistant", content: "", tool_calls: [{ id: "x", type: "function", function: { name: "get_current_time", arguments: "{}" } }] } }] }) };
-    return { ok: true, json: async () => ({ choices: [{ message: { role: "assistant", content: "Nemotron here." } }] }) };
+    gm++;
+    if (gm === 1) return { ok: true, json: async () => ({ candidates: [{ content: { parts: [call("get_current_time")] } }] }) };
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "Gemini here." }] } }] }) };
   };
   const ran = [];
   const tools = createTools({ addMemory() {} });
   for (const [name, tool] of Object.entries(tools)) tool.run = async () => { ran.push(name); return { ok: true, time: "1:00" }; };
   try {
     const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent" });
-    assert.equal(agent.fallback, "nvidia/nemotron-3.5-lightning-30b-a3b");
+    assert.equal(agent.ai, "nemotron");
+    assert.equal(agent.fallback, "gemini-3.5-flash-lite");
     const done = await agent.message("tell me the time and a joke about it");
-    assert.equal(done.text, "Nemotron here.");
+    assert.equal(done.text, "Gemini here.");
     assert.deepEqual(ran, ["get_current_time"]);
+    const geminiCalls = calls.filter((c) => c.url.includes("generativelanguage"));
+    assert.equal(geminiCalls.length, 2, "Gemini answered the first reply and the tool follow-up");
+    assert.equal(geminiCalls[0].init.headers["x-goog-api-key"], "test-key");
     const nvCalls = calls.filter((c) => c.url.includes("integrate.api.nvidia.com"));
-    assert.equal(nvCalls.length, 2, "Nemotron answered the first reply and the tool follow-up");
-    assert.equal(nvCalls[0].init.headers.Authorization, "Bearer nvapi-test-key");
-    const body = JSON.parse(nvCalls[0].init.body);
-    assert.equal(body.model, "nvidia/nemotron-3.5-lightning-30b-a3b");
-    assert.equal(body.messages[0].role, "system");
-    const openApp = body.tools.find((t) => t.function.name === "open_app");
-    assert.equal(openApp.type, "function");
-    assert.equal(openApp.function.parameters.properties.app.type, "string");
-    const messages = JSON.parse(nvCalls[1].init.body).messages;
-    const assistantMsg = messages.find((m) => m.role === "assistant" && m.tool_calls);
-    const toolMsg = messages.find((m) => m.role === "tool");
-    assert.equal(toolMsg.tool_call_id, assistantMsg.tool_calls[0].id);
-    assert.match(toolMsg.content, /"time":"1:00"/);
+    assert.equal(nvCalls.length, 2, "Nemotron was tried first on each round");
+    assert.equal(calls[0].url.includes("integrate.api.nvidia.com"), true);
+  } finally {
+    delete process.env.NVIDIA_API_KEY;
+  }
+});
+
+test("an invalid Nemotron key with no Gemini key says the Gemini fallback is off", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  delete process.env.GEMINI_API_KEY;
+  process.env.NVIDIA_API_KEY = "nvapi-test-key";
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 401,
+    headers: new Headers(),
+    text: async () => '{"error":{"code":401,"message":"Invalid API key."}}',
+  });
+  const tools = createTools({ addMemory() {} });
+  for (const [name, tool] of Object.entries(tools)) tool.run = async () => ({ ok: true, launched: "notepad" });
+  try {
+    const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent" });
+    const done = await agent.message("open notepad and write a story about a funny man");
+    assert.match(done.text, /No GEMINI_API_KEY is saved/);
+    assert.match(done.text, /Change Gemini API key/);
   } finally {
     delete process.env.NVIDIA_API_KEY;
   }

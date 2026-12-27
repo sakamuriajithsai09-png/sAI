@@ -25,7 +25,7 @@ const PROVIDERS = {
     envKey: "NVIDIA_API_KEY",
     model: NEMOTRON_DEFAULT_MODEL,
     url: "https://build.nvidia.com",
-    comment: "# JARVIS Windows agent — NVIDIA Nemotron fallback key",
+    comment: "# JARVIS Windows agent — NVIDIA Nemotron main key",
     say: "NVIDIA",
   },
 };

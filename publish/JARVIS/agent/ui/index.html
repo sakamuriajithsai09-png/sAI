@@ -408,7 +408,7 @@
     try {
       const st = await api("/api/state");
       const aiOn = st.ai === "gemini" || st.ai === "nemotron";
-      aiChip.innerHTML = '<i class="dot"></i>' + (aiOn ? "AI: <b>" + st.model + "</b>" + (st.fallback ? " · fallback: Nemotron" : (st.ai === "nemotron" ? " (Nemotron)" : "")) : "Local command mode");
+      aiChip.innerHTML = '<i class="dot"></i>' + (aiOn ? "AI: <b>" + st.model + "</b>" + (st.fallback ? " · fallback: " + st.fallback : "") : "Local command mode");
       aiChip.classList.toggle("offline", !aiOn);
       renderMem(st.memory);
       addMsg("system", "Local JARVIS online on " + st.host + " · " + st.platform + (st.python ? " · Python " + st.python + " actions" : " · Python 3 not found"));

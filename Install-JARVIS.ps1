@@ -142,7 +142,7 @@ if (-not $fail) {
     }
 }
 
-# 3b. NVIDIA Nemotron fallback key. JARVIS uses it when Gemini fails.
+# 3b. NVIDIA Nemotron key. JARVIS tries Nemotron first, with Gemini as the fallback.
 if (-not $fail) {
     if ($NvidiaKey) {
         & node $setKey '--provider' 'nemotron' $NvidiaKey
@@ -151,22 +151,22 @@ if (-not $fail) {
         Write-Host 'Checking the NVIDIA Nemotron API key saved in .env...'
         $checkNv = & node $setKey '--provider' 'nemotron' --check 2>&1
         if ($LASTEXITCODE -eq 0) {
-            Write-Host 'The saved NVIDIA key works. It is the fallback when Gemini fails.'
+            Write-Host 'The saved NVIDIA key works. JARVIS tries Nemotron first, with Gemini as the fallback.'
         } else {
             Write-Host 'The saved NVIDIA key does not work. Enter a new one.' -ForegroundColor Yellow
             $checkNv | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
-            [void](Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' @('A free NVIDIA Nemotron key is a backup for when Gemini fails.'))
+            [void](Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' @('A free NVIDIA Nemotron key is the main model. Gemini is the fallback.'))
         }
     } else {
         $addNv = $false
         if (-not $geminiOk) {
             $addNv = $true
         } else {
-            $ans = Read-Host 'Add a free NVIDIA Nemotron API key as a fallback when Gemini fails? (y/N)'
+            $ans = Read-Host 'Add a free NVIDIA Nemotron API key? JARVIS tries it first, with Gemini as the fallback. (y/N)'
             if ($ans -match '^[yY]') { $addNv = $true }
         }
         if ($addNv) {
-            [void](Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' @('JARVIS can use a free NVIDIA Nemotron key when Gemini fails.', 'Open https://build.nvidia.com, sign in, open a Nemotron model and click Generate API Key.'))
+            [void](Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' @('JARVIS tries a free NVIDIA Nemotron key first, with Gemini as the fallback.', 'Open https://build.nvidia.com, sign in, open a Nemotron model and click Generate API Key.'))
         }
     }
 }
