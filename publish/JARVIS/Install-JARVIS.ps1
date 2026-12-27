@@ -120,7 +120,7 @@ if (-not $fail) {
             }
             if ($ans -match '^skip$|^s$') {
                 Write-Host 'Skipped. Without a key, JARVIS runs in local command mode only.' -ForegroundColor Yellow
-                Write-Host 'Add your key later with: node agent/set-key.mjs'
+                Write-Host 'Add your key later from the JARVIS tray menu: Change Gemini API key'
                 break
             }
             if (-not $ans) {

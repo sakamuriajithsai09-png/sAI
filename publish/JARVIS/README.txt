@@ -7,6 +7,7 @@ Option B: keep all files in this folder together and double-click Install-JARVIS
    When asked, paste your own free Gemini API key (https://aistudio.google.com/apikey).
 3. Press Ctrl+Alt+J in any app to open the JARVIS console.
    Press Ctrl+Alt+V to turn voice command on or off.
+   To change the Gemini API key later, right-click the JARVIS tray icon and click 'Change Gemini API key'.
 
 The Gemini API key is free at https://aistudio.google.com/apikey
 Without a key, simple local commands still work.

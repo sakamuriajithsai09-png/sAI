@@ -82,7 +82,13 @@ function saveKey(key) {
   fs.writeFileSync(ENV_FILE, lines.join("\n").replace(/\n*$/, "\n"), "utf8");
 }
 
-const firstArg = process.argv[2]?.trim();
+let firstArg = process.argv[2]?.trim();
+// Read the key from standard input, so the key is not shown in the process list.
+if (firstArg === "--stdin") {
+  let data = "";
+  for await (const chunk of process.stdin) data += chunk;
+  firstArg = String(data).split(/\r?\n/)[0].trim();
+}
 // Check the key already saved in .env, without saving it again. Exit 0 if it works.
 if (firstArg === "--check") {
   let saved = "";

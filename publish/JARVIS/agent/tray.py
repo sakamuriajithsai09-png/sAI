@@ -29,6 +29,7 @@ ICON_FILE = DATA_DIR / "jarvis.ico"
 CONFIG_FILE = DATA_DIR / "tray.config.json"
 AGENT_LOG = DATA_DIR / "agent.log"
 VOICE_BG_SCRIPT = AGENT_DIR / "voice_bg.ps1"
+KEY_DIALOG_SCRIPT = AGENT_DIR / "key_dialog.ps1"
 VOICE_PAUSE_FILE = DATA_DIR / "voice.pause"
 VOICE_READY_FILE = DATA_DIR / "voice.ready"
 VOICE_SPEAK_FILE = DATA_DIR / "voice.speak"
@@ -61,6 +62,7 @@ NIIF_INFO = 0x01
 MF_STRING, MF_CHECKED, MF_GRAYED, MF_SEPARATOR = 0x00, 0x08, 0x01, 0x800
 TPM_RIGHTBUTTON, TPM_RETURNCMD = 0x0002, 0x0100
 ID_OPEN, ID_AUTOSTART, ID_RESTART, ID_QUIT, ID_VOICE, ID_ADMIN, ID_STOP = 100, 101, 102, 103, 104, 105, 106
+ID_KEY = 107
 
 SW_SHOW, SW_RESTORE = 5, 9
 CREATE_NO_WINDOW = 0x08000000
@@ -487,6 +489,45 @@ def restart_agent():
         state["health"] = health
     if state["hwnd"]:
         user32.PostMessageW(state["hwnd"], WM_HEALTH, 0, 0)
+
+
+def change_api_key():
+    """Open a small window to paste a new Gemini API key, then restart the agent to use it."""
+    if not KEY_DIALOG_SCRIPT.exists():
+        log("Key dialog script is missing")
+        return
+    ps = find_powershell()
+    if not ps:
+        log("Key dialog: PowerShell was not found")
+        return
+    try:
+        env = dict(os.environ)
+        env["JARVIS_NODE"] = find_node() or ""
+        log("Opening Gemini API key dialog")
+        rc = subprocess.run(
+            [ps, "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(KEY_DIALOG_SCRIPT)],
+            cwd=str(JARVIS_DIR), env=env, stdin=subprocess.DEVNULL, timeout=300,
+            creationflags=CREATE_NO_WINDOW,
+        ).returncode
+    except Exception as e:
+        log(f"Key dialog failed: {e!r}")
+        return
+    if rc == 0:
+        log("Gemini API key saved from the tray; restarting the agent")
+        restart_agent()
+        notify("JARVIS", "New Gemini API key saved. JARVIS restarted with it.")
+
+
+def notify(title, text):
+    try:
+        nid = make_nid(0)
+        nid.uFlags = NIF_INFO
+        nid.szInfoTitle = title[:63]
+        nid.szInfo = text[:255]
+        nid.dwInfoFlags = NIIF_INFO
+        shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
+    except Exception as e:
+        log(f"notify error: {e!r}")
 
 
 # --- Console window -------------------------------------------------------------
@@ -1327,6 +1368,7 @@ def show_menu():
         else:
             status = "Agent: offline"
         user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status[:120])
+        user32.AppendMenuW(menu, MF_STRING, ID_KEY, "Change Gemini API key...")
         checked = MF_CHECKED if autostart_enabled() else 0
         user32.AppendMenuW(menu, MF_STRING | checked, ID_AUTOSTART, "Start with Windows")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
@@ -1348,6 +1390,8 @@ def show_menu():
             threading.Thread(target=toggle_voice, daemon=True).start()
         elif cmd == ID_STOP:
             threading.Thread(target=stop_current_task, daemon=True).start()
+        elif cmd == ID_KEY:
+            threading.Thread(target=change_api_key, daemon=True).start()
         elif cmd == ID_AUTOSTART:
             try:
                 set_autostart(not autostart_enabled())
