@@ -448,7 +448,7 @@ def start_agent(wait=10.0):
                 DATA_DIR.mkdir(parents=True, exist_ok=True)
                 out = open(AGENT_LOG, "ab")
                 agent_proc = subprocess.Popen(
-                    [node, os.path.join("agent", "server.mjs")], cwd=str(JARVIS_DIR),
+                    [node, os.path.join(str(JARVIS_DIR), "agent", "server.mjs")], cwd=str(JARVIS_DIR),
                     stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                     creationflags=CREATE_NO_WINDOW,
                 )

@@ -124,25 +124,33 @@ function Test-EnvKey([string]$Name) {
 function Stop-OldJarvis {
     if ($env:JARVIS_SETUP_KEEP_RUNNING -eq '1') { return }
     $root = ([IO.Path]::GetFullPath($PSScriptRoot)).TrimEnd('\').ToLowerInvariant()
-    $healthOk = $false
-    try {
-        $h = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/health' -TimeoutSec 2
-        if ($h -and $h.name -eq 'JARVIS') { $healthOk = $true }
-    } catch {}
+    $agentPath = "$root\agent\server.mjs"
     $trays = @()
     $agents = @()
     try {
         $all = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -and $_.Name -match '^(pythonw?|pyw?|node)\.exe$' })
+        # Only the tray that runs tray.py from this JARVIS folder.
         $trays = @($all | Where-Object { $_.Name -match '^(pythonw?|pyw?)\.exe$' -and $_.CommandLine -match 'tray\.py' -and $_.CommandLine.ToLowerInvariant().Contains($root) })
-        $agents = @($all | Where-Object { $_.Name -match '^node(\.exe)?$' -and $_.CommandLine -match 'agent[\\/]server\.mjs' })
+        if ($trays.Count -gt 0) {
+            $trayIds = @($trays | ForEach-Object { [int]$_.ProcessId })
+            # Only the agent of this tray: a node child of the tray, or a node that runs server.mjs from this folder.
+            $agents = @($all | Where-Object {
+                $_.Name -match '^node(\.exe)?$' -and $_.CommandLine -match 'server\.mjs' -and (
+                    $trayIds -contains [int]$_.ParentProcessId -or
+                    $_.CommandLine.ToLowerInvariant().Contains($agentPath)
+                )
+            })
+        }
     } catch {}
-    if ($trays.Count -eq 0 -and -not $healthOk) { return }
-    foreach ($p in $trays) {
-        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
-    }
+    # No tray from this folder: do not touch any other JARVIS or node process.
+    if ($trays.Count -eq 0) { return }
     foreach ($p in $agents) {
         try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
     }
+    foreach ($p in $trays) {
+        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
+    }
+    $free = $false
     for ($i = 0; $i -lt 20; $i++) {
         $busy = $false
         try {
@@ -151,10 +159,13 @@ function Stop-OldJarvis {
             $client.Close()
             $busy = $true
         } catch {}
-        if (-not $busy) { break }
+        if (-not $busy) { $free = $true; break }
         Start-Sleep -Milliseconds 250
     }
-    Write-Host 'Stopped the old JARVIS. The new files are used from now on.'
+    Write-Host 'Stopped the old JARVIS from this folder. The new files are used from now on.'
+    if (-not $free) {
+        Write-Host 'Port 8765 is still in use. Close the other program that uses it, then start JARVIS again.' -ForegroundColor Yellow
+    }
 }
 
 # Stop an old JARVIS that is still running from this folder, so the new files take effect.
