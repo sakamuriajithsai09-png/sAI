@@ -7,21 +7,95 @@ import { offlineIntent } from "./policy.mjs";
 // Safety cap on tool rounds in one request. A GUI task often needs more than 8 rounds.
 const MAX_STEPS = Math.max(1, Number(process.env.JARVIS_MAX_STEPS) || 40);
 
-export function loadGeminiKey(projectRoot) {
+export function loadEnvKey(projectRoot, name) {
   // Test hook: force local command mode even when a key exists.
   if (process.env.JARVIS_GEMINI_OFFLINE === "1") return "";
   // The key in jarvis/.env wins over any key in the shell environment.
+  const pattern = new RegExp(`^\\s*${name}\\s*=`);
   for (const file of [path.join(projectRoot, ".env"), path.join(projectRoot, "agent", ".env")]) {
     try {
       const text = fs.readFileSync(file, "utf8");
-      const line = text.split(/\r?\n/).find((l) => /^\s*GEMINI_API_KEY\s*=/.test(l));
+      const line = text.split(/\r?\n/).find((l) => pattern.test(l));
       if (line) {
         const value = line.split("=").slice(1).join("=").trim().replace(/^["']|["']$/g, "");
         if (value) return value;
       }
     } catch {}
   }
-  return (process.env.GEMINI_API_KEY || "").trim();
+  return (process.env[name] || "").trim();
+}
+
+export function loadGeminiKey(projectRoot) {
+  return loadEnvKey(projectRoot, "GEMINI_API_KEY");
+}
+
+export function loadNemotronKey(projectRoot) {
+  return loadEnvKey(projectRoot, "NVIDIA_API_KEY");
+}
+
+// NVIDIA Nemotron on build.nvidia.com uses an OpenAI-compatible chat endpoint. This is the fallback provider.
+export const NEMOTRON_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
+export const NEMOTRON_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
+
+// NVIDIA also returns one HTTP status for several problems. auth is true only when the API key is the problem.
+export function nemotronErrorInfo(status, bodyText) {
+  let message = "";
+  try {
+    const data = JSON.parse(bodyText || "{}");
+    message = String(data.error?.message || data.detail || data.message || data.title || "");
+    if (typeof data.error === "string") message = data.error;
+  } catch { message = String(bodyText || ""); }
+  const detail = message.replace(/\s+/g, " ").trim().slice(0, 300);
+  const all = detail;
+  if (status === 401 || /invalid api key|unauthorized|authentication|api key/i.test(all)) {
+    return { code: "NEMOTRON_AUTH", auth: true, status, detail, short: `NVIDIA rejected the API key: it is not valid.${detail ? ` NVIDIA said: ${detail.slice(0, 180)}` : ""}` };
+  }
+  if (status === 403 || /forbidden|permission/i.test(all)) {
+    return { code: "NEMOTRON_AUTH", auth: true, status, detail, short: `NVIDIA denied this API key access. Check that the key is active.${detail ? ` NVIDIA said: ${detail.slice(0, 180)}` : ""}` };
+  }
+  if (status === 404) {
+    return { code: "NEMOTRON_MODEL", auth: false, status, detail, short: "This Nemotron model is not available for this NVIDIA API key." };
+  }
+  if (status === 429) {
+    return { code: "NEMOTRON_BUSY", auth: false, status, detail, short: "Nemotron is busy now (HTTP 429, rate limit). Wait about a minute, then say continue." };
+  }
+  if (status === 400) {
+    return { code: "NEMOTRON_BAD_REQUEST", auth: false, status, detail, short: `Nemotron refused the request (HTTP 400): ${detail || "bad request"}` };
+  }
+  return { code: "NEMOTRON_ERROR", auth: false, status, detail, short: `Nemotron error (HTTP ${status}).` };
+}
+
+// Gemini tool schemas use upper-case types. OpenAI-compatible endpoints expect JSON Schema with lower-case types.
+function toOpenAiSchema(node) {
+  if (Array.isArray(node)) return node.map(toOpenAiSchema);
+  if (!node || typeof node !== "object") return node;
+  const out = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === "propertyOrdering") continue;
+    out[k] = k === "type" && typeof v === "string" ? v.toLowerCase() : toOpenAiSchema(v);
+  }
+  return out;
+}
+
+/** Convert Gemini parts from an OpenAI chat completion reply into Gemini parts, so the loop stays the same. */
+export function openAiToGeminiParts(data) {
+  const msg = data?.choices?.[0]?.message || {};
+  const parts = [];
+  let text = typeof msg.content === "string" ? msg.content : Array.isArray(msg.content) ? msg.content.map((c) => (typeof c === "string" ? c : c?.text || "")).join("") : "";
+  // Some providers put reasoning in the text. JARVIS does not show it.
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  if (text) parts.push({ text });
+  for (const tc of Array.isArray(msg.tool_calls) ? msg.tool_calls : []) {
+    const name = tc?.function?.name;
+    if (!name) continue;
+    let args = {};
+    try {
+      const raw = tc.function.arguments;
+      args = typeof raw === "string" ? JSON.parse(raw || "{}") : raw && typeof raw === "object" ? raw : {};
+    } catch {}
+    parts.push({ functionCall: { name, args } });
+  }
+  return parts;
 }
 
 const SYSTEM_PROMPT = `You are JARVIS, a calm, precise Windows PC assistant running locally on the user's computer.
@@ -79,7 +153,9 @@ export function geminiErrorInfo(status, bodyText) {
 
 export function createAgent({ store, tools, config, projectRoot, control }) {
   const apiKey = loadGeminiKey(projectRoot);
+  const nemotronKey = loadNemotronKey(projectRoot);
   const model = config.model || "gemini-3.5-flash-lite";
+  const nemotronModel = String(process.env.JARVIS_NEMOTRON_MODEL || NEMOTRON_DEFAULT_MODEL).trim();
   // Low thinking keeps replies fast. Set JARVIS_THINKING_LEVEL=off to turn it off.
   const thinkingRaw = String(process.env.JARVIS_THINKING_LEVEL ?? config.thinkingLevel ?? "low").trim().toLowerCase();
   const thinkingSetting = ["minimal", "low", "medium", "high"].includes(thinkingRaw) ? thinkingRaw : "";
@@ -193,6 +269,117 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     throw new Error(`Gemini is not available now (${lastError}).`);
   }
 
+  // Gemini contents in the OpenAI chat format for Nemotron. Tool call ids are made here, because Gemini has none.
+  let callSeq = 0;
+  function toOpenAiMessages(contents) {
+    const messages = [{ role: "system", content: systemInstruction() }];
+    let pendingIds = [];
+    for (const turn of contents) {
+      const parts = Array.isArray(turn.parts) ? turn.parts : [];
+      const calls = parts.filter((p) => p && p.functionCall);
+      const texts = parts.filter((p) => typeof p.text === "string").map((p) => p.text).join("").trim();
+      const images = parts.filter((p) => p && p.inlineData && p.inlineData.data);
+      if (turn.role === "model") {
+        const msg = { role: "assistant", content: texts || "" };
+        if (calls.length) {
+          pendingIds = calls.map((p) => `call_${++callSeq}_${p.functionCall.name}`);
+          msg.tool_calls = calls.map((p, i) => ({
+            id: pendingIds[i],
+            type: "function",
+            function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args && typeof p.functionCall.args === "object" ? p.functionCall.args : {}) },
+          }));
+        }
+        messages.push(msg);
+        continue;
+      }
+      const responses = parts.filter((p) => p && p.functionResponse);
+      if (responses.length) {
+        for (const r of responses) {
+          const id = pendingIds.shift() || `call_${r.functionResponse.name}`;
+          messages.push({ role: "tool", tool_call_id: id, content: JSON.stringify(r.functionResponse.response ?? {}) });
+        }
+        if (texts) messages.push({ role: "user", content: texts });
+        continue;
+      }
+      if (images.length) {
+        const content = [];
+        if (texts) content.push({ type: "text", text: texts });
+        for (const img of images) content.push({ type: "image_url", image_url: { url: `data:${img.inlineData.mimeType || "image/png"};base64,${img.inlineData.data}` } });
+        messages.push({ role: "user", content });
+        continue;
+      }
+      if (texts) messages.push({ role: "user", content: texts });
+    }
+    return messages;
+  }
+
+  function toOpenAiTools() {
+    return geminiToolDeclarations(tools).map((d) => ({
+      type: "function",
+      function: { name: d.name, description: d.description, parameters: toOpenAiSchema(d.parameters) },
+    }));
+  }
+
+  // Fallback provider: NVIDIA Nemotron. It takes the same contents and returns parts in the Gemini shape.
+  async function callNemotron(contents) {
+    const body = { model: nemotronModel, messages: toOpenAiMessages(contents), temperature: 0.35, max_tokens: 2048, tools: toOpenAiTools(), tool_choice: "auto" };
+    let lastError = "";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await fetch(NEMOTRON_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${nemotronKey}` },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60000),
+      }).catch(() => ({ ok: false, status: 0, text: async () => "" }));
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        const parts = openAiToGeminiParts(data);
+        if (parts.length) return parts;
+        lastError = "empty reply";
+        await sleep(500);
+        continue;
+      }
+      const text = await res.text().catch(() => "");
+      lastError = `Nemotron HTTP ${res.status}`;
+      const info = nemotronErrorInfo(res.status, text);
+      console.log(`[nemotron] ${nemotronModel} HTTP ${res.status} ${info.code}: ${info.detail}`);
+      if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
+        const err = new Error(info.short);
+        err.code = info.code;
+        if (info.auth) err.auth = true;
+        throw err;
+      }
+      if (attempt < 2) await sleep((res.status === 429 || res.status === 503 ? waitMsFor(res, text) : 0) || 1500 * (attempt + 1));
+    }
+    if (/HTTP 429/.test(lastError)) {
+      const err = new Error("Nemotron is busy now (HTTP 429, rate limit). Wait about a minute, then say continue.");
+      err.code = "NEMOTRON_BUSY";
+      throw err;
+    }
+    const err = new Error(`Nemotron is not available now (${lastError}).`);
+    err.code = "NEMOTRON_ERROR";
+    throw err;
+  }
+
+  // Gemini first. When a NVIDIA_API_KEY is saved, Nemotron is the fallback when Gemini fails.
+  async function callModel(contents) {
+    if (!apiKey) return callNemotron(contents);
+    try {
+      return await callGemini(contents);
+    } catch (e) {
+      if (!nemotronKey) throw e;
+      console.log(`[nemotron] Gemini failed (${e?.code || "error"}); trying the Nemotron fallback`);
+      try {
+        return await callNemotron(contents);
+      } catch (ne) {
+        const err = new Error(`${e?.message || "Gemini failed."} Nemotron fallback also failed: ${ne.message}`);
+        err.code = e?.code || ne.code;
+        if (e?.auth || ne?.auth) err.auth = true;
+        throw err;
+      }
+    }
+  }
+
   function partsToText(parts) {
     return parts.filter((p) => typeof p.text === "string" && p.thought !== true).map((p) => p.text).join("").trim();
   }
@@ -264,7 +451,7 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     if (depth >= MAX_STEPS) return { ok: true, text: `I reached my limit of ${MAX_STEPS} steps, so the task is not finished. Say continue and I will go on.`, actions: [] };
     let parts;
     try {
-      parts = await callGemini(contents);
+      parts = await callModel(contents);
     } catch (e) {
       if (e && e.code === "GEMINI_EMPTY") {
         return { ok: true, text: depth > 0 ? "Gemini gave an empty reply, so the task may not be finished. Say continue to go on." : "I am here. Please say your request again.", actions: [] };
@@ -307,7 +494,7 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     if (!intent) {
       return {
         ok: true,
-        text: "JARVIS is in local command mode. I can open apps, folders and HTTPS websites, read system status and files, change volume, lock the PC, and save memories. Add GEMINI_API_KEY to jarvis/.env to enable full conversation.",
+        text: "JARVIS is in local command mode. I can open apps, folders and HTTPS websites, read system status and files, change volume, lock the PC, and save memories. Add GEMINI_API_KEY or NVIDIA_API_KEY to jarvis/.env to enable full conversation.",
         actions: [],
       };
     }
@@ -477,7 +664,7 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     const greeting = localGreeting(clean);
     if (greeting) return { ok: true, text: greeting, actions: [] };
     // Short recent history keeps the request small, so the reply starts faster.
-    if (!apiKey) return offlineTurn(clean, opts);
+    if (!apiKey && !nemotronKey) return offlineTurn(clean, opts);
     // Fast path: clear PC commands run locally in a few hundred ms, without a network round trip.
     if (isLocalFastPath(clean)) return offlineTurn(clean, opts);
     // The server saves the user message before it calls this function, so drop that copy to avoid sending it twice.
@@ -511,7 +698,7 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
           return { ...fb, text: `${fb.text}\n\nNote: ${e.message} So I used local command mode.` };
         }
         const envFile = path.join(projectRoot, ".env");
-        return { ok: true, text: `${e.message} Put a valid GEMINI_API_KEY in ${envFile} and restart JARVIS. Simple local commands still work.`, actions: [] };
+        return { ok: true, text: `${e.message} Put a valid GEMINI_API_KEY or NVIDIA_API_KEY in ${envFile} and restart JARVIS. Simple local commands still work.`, actions: [] };
       }
       return failureReply(e);
     }
@@ -521,7 +708,8 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     message,
     /** Stop every task that is running now, between steps. The next user message runs normally. */
     stopTask() { stopControl.epoch++; return stopControl.epoch; },
-    ai: apiKey ? "gemini" : "offline",
-    model: apiKey ? model : "local-parser",
+    ai: apiKey ? "gemini" : nemotronKey ? "nemotron" : "offline",
+    model: apiKey ? model : nemotronKey ? nemotronModel : "local-parser",
+    fallback: apiKey && nemotronKey ? nemotronModel : "",
   };
 }

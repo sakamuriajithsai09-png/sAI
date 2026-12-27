@@ -63,6 +63,7 @@ MF_STRING, MF_CHECKED, MF_GRAYED, MF_SEPARATOR = 0x00, 0x08, 0x01, 0x800
 TPM_RIGHTBUTTON, TPM_RETURNCMD = 0x0002, 0x0100
 ID_OPEN, ID_AUTOSTART, ID_RESTART, ID_QUIT, ID_VOICE, ID_ADMIN, ID_STOP = 100, 101, 102, 103, 104, 105, 106
 ID_KEY = 107
+ID_NVIDIA_KEY = 108
 
 SW_SHOW, SW_RESTORE = 5, 9
 CREATE_NO_WINDOW = 0x08000000
@@ -491,8 +492,8 @@ def restart_agent():
         user32.PostMessageW(state["hwnd"], WM_HEALTH, 0, 0)
 
 
-def change_api_key():
-    """Open a small window to paste a new Gemini API key, then restart the agent to use it."""
+def change_api_key(provider="gemini"):
+    """Open a small window to paste a new Gemini or NVIDIA Nemotron API key, then restart the agent to use it."""
     if not KEY_DIALOG_SCRIPT.exists():
         log("Key dialog script is missing")
         return
@@ -500,12 +501,13 @@ def change_api_key():
     if not ps:
         log("Key dialog: PowerShell was not found")
         return
+    label = "NVIDIA Nemotron" if provider == "nemotron" else "Gemini"
     try:
         env = dict(os.environ)
         env["JARVIS_NODE"] = find_node() or ""
-        log("Opening Gemini API key dialog")
+        log(f"Opening {label} API key dialog")
         rc = subprocess.run(
-            [ps, "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(KEY_DIALOG_SCRIPT)],
+            [ps, "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(KEY_DIALOG_SCRIPT), "-Provider", provider],
             cwd=str(JARVIS_DIR), env=env, stdin=subprocess.DEVNULL, timeout=300,
             creationflags=CREATE_NO_WINDOW,
         ).returncode
@@ -513,9 +515,9 @@ def change_api_key():
         log(f"Key dialog failed: {e!r}")
         return
     if rc == 0:
-        log("Gemini API key saved from the tray; restarting the agent")
+        log(f"{label} API key saved from the tray; restarting the agent")
         restart_agent()
-        notify("JARVIS", "New Gemini API key saved. JARVIS restarted with it.")
+        notify("JARVIS", f"New {label} API key saved. JARVIS restarted with it.")
 
 
 def notify(title, text):
@@ -1312,7 +1314,7 @@ def tip_text():
         parts = []
         if h.get("python"):
             parts.append("Python " + str(h["python"]))
-        if h.get("ai") == "gemini" and h.get("model"):
+        if h.get("ai") in ("gemini", "nemotron") and h.get("model"):
             parts.append(str(h["model"]))
         return "JARVIS — Online" + (" (" + ", ".join(parts) + ")" if parts else "") + voice
     return "JARVIS — Offline (click to start)" + voice
@@ -1363,12 +1365,15 @@ def show_menu():
             status = "Agent: online"
             if h.get("model"):
                 status += f" · {h['model']}"
+            if h.get("fallback"):
+                status += " + Nemotron"
             if h.get("python"):
                 status += f" · Python {h['python']}"
         else:
             status = "Agent: offline"
         user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status[:120])
         user32.AppendMenuW(menu, MF_STRING, ID_KEY, "Change Gemini API key...")
+        user32.AppendMenuW(menu, MF_STRING, ID_NVIDIA_KEY, "Change NVIDIA (Nemotron) API key...")
         checked = MF_CHECKED if autostart_enabled() else 0
         user32.AppendMenuW(menu, MF_STRING | checked, ID_AUTOSTART, "Start with Windows")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
@@ -1391,7 +1396,9 @@ def show_menu():
         elif cmd == ID_STOP:
             threading.Thread(target=stop_current_task, daemon=True).start()
         elif cmd == ID_KEY:
-            threading.Thread(target=change_api_key, daemon=True).start()
+            threading.Thread(target=change_api_key, args=("gemini",), daemon=True).start()
+        elif cmd == ID_NVIDIA_KEY:
+            threading.Thread(target=change_api_key, args=("nemotron",), daemon=True).start()
         elif cmd == ID_AUTOSTART:
             try:
                 set_autostart(not autostart_enabled())

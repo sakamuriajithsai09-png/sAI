@@ -407,11 +407,12 @@
   async function boot() {
     try {
       const st = await api("/api/state");
-      aiChip.innerHTML = '<i class="dot"></i>' + (st.ai === "gemini" ? "AI: <b>" + st.model + "</b>" : "Local command mode");
-      aiChip.classList.toggle("offline", st.ai !== "gemini");
+      const aiOn = st.ai === "gemini" || st.ai === "nemotron";
+      aiChip.innerHTML = '<i class="dot"></i>' + (aiOn ? "AI: <b>" + st.model + "</b>" + (st.fallback ? " · fallback: Nemotron" : (st.ai === "nemotron" ? " (Nemotron)" : "")) : "Local command mode");
+      aiChip.classList.toggle("offline", !aiOn);
       renderMem(st.memory);
       addMsg("system", "Local JARVIS online on " + st.host + " · " + st.platform + (st.python ? " · Python " + st.python + " actions" : " · Python 3 not found"));
-      if (st.ai !== "gemini") addMsg("system", "No GEMINI_API_KEY found. Local commands work now. Add the key to jarvis/.env and restart for full AI.");
+      if (!aiOn) addMsg("system", "No GEMINI_API_KEY or NVIDIA_API_KEY found. Local commands work now. Add a key to jarvis/.env and restart for full AI.");
       if (st.history && st.history.length) {
         const recent = st.history.slice(-6);
         addMsg("system", "Earlier session:");

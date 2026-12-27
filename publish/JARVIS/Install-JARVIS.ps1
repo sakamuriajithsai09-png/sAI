@@ -4,6 +4,7 @@
 # The setup asks each user to paste their own Gemini API key and checks it with Google.
 # Options:
 #   -GeminiKey <key>   save this Gemini API key without a prompt (for scripted installs)
+#   -NvidiaKey <key>   save this NVIDIA Nemotron fallback API key without a prompt
 #   -SkipKey           do not ask for a Gemini API key (local command mode only)
 #   -NoAutostart       do not ask to start JARVIS with Windows
 #   -NoShortcut        do not create a Desktop shortcut
@@ -11,6 +12,7 @@
 #   -NoPause           do not wait for Enter at the end
 param(
     [string]$GeminiKey = "",
+    [string]$NvidiaKey = "",
     [switch]$SkipKey,
     [switch]$NoAutostart,
     [switch]$NoShortcut,
@@ -75,66 +77,96 @@ if (-not $fail) {
     }
 }
 
-# 3. Gemini API key.
-if (-not $fail) {
-    $hasKey = $false
-    if (Test-Path -LiteralPath $envFile) {
-        foreach ($line in Get-Content -LiteralPath $envFile) {
-            if ($line -match '^\s*GEMINI_API_KEY\s*=\s*\S+') { $hasKey = $true }
+# Reads a secret from the console, with the typed text hidden.
+function Read-Hidden([string]$Prompt) {
+    $sec = Read-Host $Prompt -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+# Asks for a key for one provider until it works or the user types skip. Returns $true when a key was saved.
+function Set-ProviderKey([string]$Provider, [string]$Label, [string]$Url, [string[]]$Before) {
+    Write-Host ''
+    if ($Before) { $Before | ForEach-Object { Write-Host $_ } }
+    Write-Host "Get a key at $Url (copy it from there)."
+    while ($true) {
+        Write-Host ''
+        $ans = Read-Hidden "Paste your $Label API key here and press Enter (or type skip)"
+        if ($ans -match '^skip$|^s$') {
+            Write-Host 'Skipped. JARVIS can run in local command mode, or use the other key.' -ForegroundColor Yellow
+            Write-Host 'Add a key later from the JARVIS tray menu: Change Gemini API key / Change NVIDIA (Nemotron) API key'
+            return $false
         }
+        if (-not $ans) {
+            Write-Host 'No key entered. Please paste your key, or type skip.' -ForegroundColor Yellow
+            continue
+        }
+        & node $setKey '--provider' $Provider $ans
+        $ok = ($LASTEXITCODE -eq 0)
+        $ans = $null
+        if ($ok) { return $true }
+        Write-Host "That key did not work. Copy the key again from $Url and paste it." -ForegroundColor Yellow
     }
-    $askKey = $false
+}
+
+function Test-EnvKey([string]$Name) {
+    if (-not (Test-Path -LiteralPath $envFile)) { return $false }
+    foreach ($line in Get-Content -LiteralPath $envFile) {
+        if ($line -match "^\s*$Name\s*=\s*\S+") { return $true }
+    }
+    return $false
+}
+
+# 3. Gemini API key, and NVIDIA Nemotron as a fallback key.
+$geminiOk = $false
+if (-not $fail) {
     if ($GeminiKey) {
         & node $setKey $GeminiKey
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host 'The key was not saved. Simple local commands still work without a key.' -ForegroundColor Yellow
-        }
-    } elseif ($hasKey) {
+        if ($LASTEXITCODE -eq 0) { $geminiOk = $true }
+        else { Write-Host 'The key was not saved. Simple local commands still work without a key.' -ForegroundColor Yellow }
+    } elseif (Test-EnvKey 'GEMINI_API_KEY') {
         Write-Host 'Checking the Gemini API key saved in .env...'
         $check = & node $setKey --check 2>&1
         if ($LASTEXITCODE -eq 0) {
             Write-Host 'The saved key works.'
+            $geminiOk = $true
         } else {
             Write-Host 'The saved key does not work. Enter a new key.' -ForegroundColor Yellow
             $check | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
-            $askKey = $true
+            $geminiOk = Set-ProviderKey 'gemini' 'Gemini' 'https://aistudio.google.com/apikey' @('JARVIS needs your own free Google Gemini API key for full conversation.')
         }
     } elseif ($SkipKey) {
         Write-Host 'Skipped the Gemini API key. Local command mode only.'
     } else {
-        $askKey = $true
+        $geminiOk = Set-ProviderKey 'gemini' 'Gemini' 'https://aistudio.google.com/apikey' @('JARVIS needs your own free Google Gemini API key for full conversation.')
     }
-    if ($askKey) {
-        Write-Host ''
-        Write-Host 'JARVIS needs your own free Google Gemini API key for full conversation.'
-        Write-Host 'Get a key at https://aistudio.google.com/apikey (copy it from there).'
-        $saved = $false
-        while (-not $saved) {
-            Write-Host ''
-            $sec = Read-Host 'Paste your Gemini API key here and press Enter (or type skip)' -AsSecureString
-            $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
-            try {
-                $ans = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-            } finally {
-                [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-            }
-            if ($ans -match '^skip$|^s$') {
-                Write-Host 'Skipped. Without a key, JARVIS runs in local command mode only.' -ForegroundColor Yellow
-                Write-Host 'Add your key later from the JARVIS tray menu: Change Gemini API key'
-                break
-            }
-            if (-not $ans) {
-                Write-Host 'No key entered. Please paste your key, or type skip.' -ForegroundColor Yellow
-                continue
-            }
-            & node $setKey $ans
-            $keyOk = ($LASTEXITCODE -eq 0)
-            $ans = $null
-            if ($keyOk) {
-                $saved = $true
-            } else {
-                Write-Host 'That key did not work. Copy the key again from https://aistudio.google.com/apikey and paste it.' -ForegroundColor Yellow
-            }
+}
+
+# 3b. NVIDIA Nemotron fallback key. JARVIS uses it when Gemini fails.
+if (-not $fail) {
+    if ($NvidiaKey) {
+        & node $setKey '--provider' 'nemotron' $NvidiaKey
+        if ($LASTEXITCODE -ne 0) { Write-Host 'The NVIDIA key was not saved. JARVIS uses Gemini alone.' -ForegroundColor Yellow }
+    } elseif (Test-EnvKey 'NVIDIA_API_KEY') {
+        Write-Host 'Checking the NVIDIA Nemotron API key saved in .env...'
+        $checkNv = & node $setKey '--provider' 'nemotron' --check 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host 'The saved NVIDIA key works. It is the fallback when Gemini fails.'
+        } else {
+            Write-Host 'The saved NVIDIA key does not work. Enter a new one.' -ForegroundColor Yellow
+            $checkNv | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
+            [void](Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' @('A free NVIDIA Nemotron key is a backup for when Gemini fails.'))
+        }
+    } else {
+        $addNv = $false
+        if (-not $geminiOk) {
+            $addNv = $true
+        } else {
+            $ans = Read-Host 'Add a free NVIDIA Nemotron API key as a fallback when Gemini fails? (y/N)'
+            if ($ans -match '^[yY]') { $addNv = $true }
+        }
+        if ($addNv) {
+            [void](Set-ProviderKey 'nemotron' 'NVIDIA Nemotron' 'https://build.nvidia.com' @('JARVIS can use a free NVIDIA Nemotron key when Gemini fails.', 'Open https://build.nvidia.com, sign in, open a Nemotron model and click Generate API Key.'))
         }
     }
 }

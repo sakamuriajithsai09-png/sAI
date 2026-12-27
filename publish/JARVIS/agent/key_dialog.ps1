@@ -1,6 +1,17 @@
-# Small window for the JARVIS tray menu: paste a Gemini API key, check it with Google, save it to .env.
+# Small window for the JARVIS tray menu: paste a Gemini or NVIDIA Nemotron API key, check it, save it to .env.
+# Usage: powershell -File key_dialog.ps1 [-Provider gemini|nemotron]
 # Exit code 0 = a new key was saved. Exit code 1 = the user closed the window or did not save a key.
+param(
+    [ValidateSet('gemini', 'nemotron')]
+    [string]$Provider = 'gemini'
+)
 $ErrorActionPreference = 'Stop'
+$isNvidia = ($Provider -eq 'nemotron')
+$title = if ($isNvidia) { 'JARVIS - NVIDIA Nemotron API key' } else { 'JARVIS - Gemini API key' }
+$intro = if ($isNvidia) { "Paste your NVIDIA API key, then click Check and save.`nJARVIS checks the key with NVIDIA and uses Nemotron as a fallback when Gemini fails." } else { "Paste your Gemini API key, then click Check and save.`nJARVIS checks the key with Google before it saves it." }
+$linkText = if ($isNvidia) { 'Get a free key at https://build.nvidia.com (open a Nemotron model, click Generate API Key)' } else { 'Get a free key at https://aistudio.google.com/apikey' }
+$linkUrl = if ($isNvidia) { 'https://build.nvidia.com' } else { 'https://aistudio.google.com/apikey' }
+$checking = if ($isNvidia) { 'Checking the key with NVIDIA...' } else { 'Checking the key with Google...' }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -10,7 +21,7 @@ $node = $env:JARVIS_NODE
 if (-not $node) { $node = 'node' }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'JARVIS - Gemini API key'
+$form.Text = $title
 $form.ClientSize = New-Object System.Drawing.Size(540, 290)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
@@ -20,16 +31,16 @@ $form.TopMost = $true
 $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 
 $lbl = New-Object System.Windows.Forms.Label
-$lbl.Text = "Paste your Gemini API key, then click Check and save.`nJARVIS checks the key with Google before it saves it."
+$lbl.Text = $intro
 $lbl.Location = New-Object System.Drawing.Point(16, 14)
 $lbl.Size = New-Object System.Drawing.Size(508, 46)
 $form.Controls.Add($lbl)
 
 $lnk = New-Object System.Windows.Forms.LinkLabel
-$lnk.Text = 'Get a free key at https://aistudio.google.com/apikey'
+$lnk.Text = $linkText
 $lnk.Location = New-Object System.Drawing.Point(16, 62)
 $lnk.Size = New-Object System.Drawing.Size(508, 22)
-$lnk.Add_LinkClicked({ try { Start-Process 'https://aistudio.google.com/apikey' } catch {} })
+$lnk.Add_LinkClicked({ try { Start-Process $linkUrl } catch {} })
 $form.Controls.Add($lnk)
 
 $box = New-Object System.Windows.Forms.TextBox
@@ -77,10 +88,10 @@ $save.Add_Click({
     $save.Enabled = $false
     $cancel.Enabled = $false
     $msg.ForeColor = [System.Drawing.Color]::DimGray
-    $msg.Text = 'Checking the key with Google...'
+    $msg.Text = $checking
     $form.Refresh()
     try {
-        $output = $key | & $node $setKey '--stdin' 2>&1 | Out-String
+        $output = $key | & $node $setKey '--stdin' '--provider' $Provider 2>&1 | Out-String
         $code = $LASTEXITCODE
     } catch {
         $output = $_.Exception.Message

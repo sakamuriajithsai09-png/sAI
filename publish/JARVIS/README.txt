@@ -10,6 +10,8 @@ Option B: keep all files in this folder together and double-click Install-JARVIS
    To change the Gemini API key later, right-click the JARVIS tray icon and click 'Change Gemini API key'.
 
 The Gemini API key is free at https://aistudio.google.com/apikey
+Optional fallback: a free NVIDIA Nemotron key (https://build.nvidia.com) is used when Gemini fails.
+To add or change it, right-click the JARVIS tray icon and click 'Change NVIDIA (Nemotron) API key'.
 Without a key, simple local commands still work.
 
 See WINDOWS-AGENT.md for all features and settings.

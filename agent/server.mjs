@@ -101,7 +101,7 @@ const server = http.createServer(async (req, res) => {
     if (route === "/api/health" && req.method === "GET") {
       if (origin && !SELF_ORIGINS.has(origin) && !config.allowedOrigins.includes(origin)) return sendJson(res, 403, { error: "Origin not allowed." });
       const py = await resolvePython();
-      return sendJson(res, 200, { ok: true, name: "JARVIS", version: VERSION, platform: `${os.platform()} ${os.release()}`, runtime: "python3", python: py ? py.version : null, ai: agent.ai, model: agent.model, host: os.hostname() }, origin);
+      return sendJson(res, 200, { ok: true, name: "JARVIS", version: VERSION, platform: `${os.platform()} ${os.release()}`, runtime: "python3", python: py ? py.version : null, ai: agent.ai, model: agent.model, fallback: agent.fallback || "", host: os.hostname() }, origin);
     }
 
     if (route.startsWith("/api/") && !authorize(req)) {
@@ -113,7 +113,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true, name: "JARVIS", version: VERSION, platform: `${os.platform()} ${os.release()}`, host: os.hostname(),
         runtime: "python3", python: py ? py.version : null,
-        ai: agent.ai, model: agent.model,
+        ai: agent.ai, model: agent.model, fallback: agent.fallback || "",
         tools: publicTools, memory: store.memory(), history: store.history(),
       }, origin);
     }
@@ -153,7 +153,7 @@ const server = http.createServer(async (req, res) => {
         // Save failed and stopped turns too, so "continue" resumes the task from the steps already done.
         if (result.failed) {
           meta.failed = true;
-          meta.errorCode = result.errorCode || "GEMINI_ERROR";
+          meta.errorCode = result.errorCode || "AI_ERROR";
         }
         if (result.stopped) meta.stopped = true;
         store.addHistory("assistant", result.text, Object.keys(meta).length ? meta : undefined);
@@ -172,7 +172,7 @@ const server = http.createServer(async (req, res) => {
           text: `${msg}${hint}`,
           actions: Array.isArray(error?.actions) ? error.actions : [],
           failed: true,
-          errorCode: error?.code || "GEMINI_ERROR",
+          errorCode: error?.code || "AI_ERROR",
         };
       }
       return reply(result);
@@ -216,7 +216,7 @@ server.listen(PORT, HOST, () => {
   console.log("  J.A.R.V.I.S. Windows Agent " + VERSION);
   console.log("  ---------------------------------------------");
   console.log(`  Console : http://${HOST}:${PORT}/`);
-  console.log(`  AI mode : ${agent.ai}${agent.ai === "gemini" ? ` (${agent.model})` : " — add GEMINI_API_KEY to jarvis/.env for full AI"}`);
+  console.log(`  AI mode : ${agent.ai === "offline" ? "offline — add GEMINI_API_KEY or NVIDIA_API_KEY to jarvis/.env for full AI" : `${agent.ai} (${agent.model})${agent.fallback ? ` + fallback ${agent.fallback}` : ""}`}`);
   console.log(`  Runtime : ${pythonVersion() ? `Python ${pythonVersion()}` : "Python 3 not found yet — checked on first action"}`);
   console.log(`  Data    : ${DATA_DIR}`);
   console.log("  Local only. Close this window or press Ctrl+C to stop.");
