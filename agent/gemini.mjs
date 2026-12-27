@@ -700,17 +700,22 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
         const hasGemini = !!loadGeminiKey(projectRoot);
         const hasNemotron = !!loadNemotronKey(projectRoot);
         const nemotronDirections = `How to get the main NVIDIA Nemotron key: 1. Open https://build.nvidia.com in a browser. 2. Sign in, or create a free NVIDIA account. 3. Open a Nemotron model, for example ${nemotronModel}. 4. Click Generate API Key and copy the key. 5. Right-click the JARVIS tray icon, click "Change NVIDIA (Nemotron) API key...", paste the key and click Check and save.`;
+        const lead = hasNemotron && !hasGemini
+          ? "The NVIDIA Nemotron key was rejected."
+          : !hasNemotron
+            ? "The Gemini key is missing or not valid."
+            : "One or both API keys were rejected.";
         const missing = hasNemotron && !hasGemini
           ? " No GEMINI_API_KEY is saved, so the Gemini fallback is off. Gemini is optional. Add it from the tray menu: Change Gemini API key..."
           : !hasNemotron
-            ? ` No NVIDIA_API_KEY is saved. Without it, Gemini is the only model. Add the NVIDIA Nemotron key from the tray menu: Change NVIDIA (Nemotron) API key... ${nemotronDirections}`
-            : ` One or both API keys were rejected. Enter a new NVIDIA Nemotron key first from the tray menu: Change NVIDIA (Nemotron) API key... ${nemotronDirections}`;
+            ? ` No NVIDIA_API_KEY is saved. JARVIS needs the free NVIDIA Nemotron key as the main model. ${nemotronDirections}`
+            : ` Enter a new NVIDIA Nemotron key first from the tray menu: Change NVIDIA (Nemotron) API key... ${nemotronDirections}`;
         const fb = await offlineTurn(clean, opts);
         if (fb.actions.length) {
-          return { ...fb, text: `${fb.text}\n\nNote: ${e.message}${missing} So I used local command mode.` };
+          return { ...fb, text: `${fb.text}\n\nNote: ${lead}${missing} So I used local command mode. Error: ${e.message}` };
         }
         const envFile = path.join(projectRoot, ".env");
-        return { ok: true, text: `${e.message}${missing} Put a valid GEMINI_API_KEY or NVIDIA_API_KEY in ${envFile} and restart JARVIS. Simple local commands still work.`, actions: [] };
+        return { ok: true, text: `${lead}${missing} Error: ${e.message} You can also put a valid NVIDIA_API_KEY or GEMINI_API_KEY in ${envFile} and restart JARVIS. Simple local commands still work.`, actions: [] };
       }
       return failureReply(e);
     }

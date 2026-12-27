@@ -119,6 +119,47 @@ function Test-EnvKey([string]$Name) {
     return $false
 }
 
+# The new files do not take effect while an old JARVIS tray and agent are still running.
+# Stop them, so JARVIS starts again with the new files.
+function Stop-OldJarvis {
+    if ($env:JARVIS_SETUP_KEEP_RUNNING -eq '1') { return }
+    $root = ([IO.Path]::GetFullPath($PSScriptRoot)).TrimEnd('\').ToLowerInvariant()
+    $healthOk = $false
+    try {
+        $h = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/health' -TimeoutSec 2
+        if ($h -and $h.name -eq 'JARVIS') { $healthOk = $true }
+    } catch {}
+    $trays = @()
+    $agents = @()
+    try {
+        $all = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -and $_.Name -match '^(pythonw?|pyw?|node)\.exe$' })
+        $trays = @($all | Where-Object { $_.Name -match '^(pythonw?|pyw?)\.exe$' -and $_.CommandLine -match 'tray\.py' -and $_.CommandLine.ToLowerInvariant().Contains($root) })
+        $agents = @($all | Where-Object { $_.Name -match '^node(\.exe)?$' -and $_.CommandLine -match 'agent[\\/]server\.mjs' })
+    } catch {}
+    if ($trays.Count -eq 0 -and -not $healthOk) { return }
+    foreach ($p in $trays) {
+        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
+    }
+    foreach ($p in $agents) {
+        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
+    }
+    for ($i = 0; $i -lt 20; $i++) {
+        $busy = $false
+        try {
+            $client = New-Object Net.Sockets.TcpClient
+            $client.Connect('127.0.0.1', 8765)
+            $client.Close()
+            $busy = $true
+        } catch {}
+        if (-not $busy) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    Write-Host 'Stopped the old JARVIS. The new files are used from now on.'
+}
+
+# Stop an old JARVIS that is still running from this folder, so the new files take effect.
+if (-not $fail) { Stop-OldJarvis }
+
 # 3. NVIDIA Nemotron key. This is the main model.
 $nemotronHelp = @(
     'JARVIS uses a free NVIDIA Nemotron key as the main model.',

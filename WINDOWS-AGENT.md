@@ -197,7 +197,7 @@ The `.exe` is not signed. On a PC with Smart App Control turned on, Windows may 
 On the new PC:
 
 1. Double-click `JARVIS-Setup.exe` (or `JARVIS-Setup.cmd` if Windows blocks the `.exe`). To use the zip instead, unzip it and double-click `Install-JARVIS.cmd`.
-2. The installer checks Node.js 20 or newer and Python 3, then asks the user to paste their own NVIDIA Nemotron API key (main model). The installer checks the key with NVIDIA and saves it in `.env` on that PC. Then it offers a Gemini API key as the fallback and checks it with Google. A bad key is rejected and the installer asks again. Type `skip` to use local command mode only. Then it asks for autostart, makes a Desktop shortcut and starts JARVIS in the tray.
+2. The installer checks Node.js 20 or newer and Python 3, then asks the user to paste their own NVIDIA Nemotron API key (main model). The installer checks the key with NVIDIA and saves it in `.env` on that PC. Then it offers a Gemini API key as the fallback and checks it with Google. A bad key is rejected and the installer asks again. Type `skip` to use local command mode only. If an old JARVIS is running from the same folder, the installer stops it, so the new files take effect. Then it asks for autostart, makes a Desktop shortcut and starts JARVIS in the tray.
 3. The installer also runs without prompts: `powershell -NoProfile -ExecutionPolicy Bypass -File Install-JARVIS.ps1 -GeminiKey <key> -NvidiaKey <nvidia-key> -NoAutostart -NoShortcut -NoStart -NoPause`.
 
 ## Test it
