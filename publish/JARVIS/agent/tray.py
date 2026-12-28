@@ -645,12 +645,20 @@ def read_token():
 
 
 def post_voice_toggle():
-    req = urllib.request.Request(
-        URL + "api/voice/toggle", data=b"{}", method="POST",
+    req = urllib.request.Request(URL + "api/voice/toggle", data=b"{}", method="POST",
         headers={"Content-Type": "application/json", "x-jarvis-token": read_token()},
     )
     with urllib.request.urlopen(req, timeout=3) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+def get_voice_state():
+    try:
+        req = urllib.request.Request(URL + "api/voice", headers={"x-jarvis-token": read_token()})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return {}
 
 
 def post_message(text):
@@ -1233,14 +1241,18 @@ def toggle_voice():
             stop_background_voice()
             start_prewarm_async()
             return
-        if find_console_window():
+        # If the console page has browser voice on, the hotkey turns it off.
+        if find_console_window() and get_voice_state().get("on"):
             res = post_voice_toggle()
             log(f"Voice hotkey: console voice command {'ON' if res.get('on') else 'OFF'}")
             return
+        # Background voice (Windows speech) is used first, with the console open or closed.
+        # It works offline and does not depend on the browser speech service.
         if start_background_voice():
+            notify("JARVIS voice is on", f'Say "Jarvis" and your command. Press {state["voice_hotkey_label"]} to stop.')
             return
-        # Fallback: open the console and use browser voice command.
-        log("Voice hotkey: background voice failed, opening console")
+        # Fallback: use the console browser voice. Open the console if it is not open.
+        log("Voice hotkey: background voice failed, using console voice command")
         launch_console()
         for _ in range(40):
             time.sleep(0.25)

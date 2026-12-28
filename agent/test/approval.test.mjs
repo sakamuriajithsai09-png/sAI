@@ -145,7 +145,7 @@ test("the stop hotkey stops a virtual_cursor batch between its steps", async () 
           parts: [{
             functionCall: {
               name: "virtual_cursor",
-              args: { steps: [{ op: "wait", ms: 1000 }, { op: "wait", ms: 2500 }] },
+              args: { steps: [{ op: "wait", ms: 1200 }, { op: "wait", ms: 4000 }] },
             },
           }],
         },
@@ -154,8 +154,8 @@ test("the stop hotkey stops a virtual_cursor batch between its steps", async () 
   });
   const tools = createTools({ addMemory() {} }, control);
   const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent", control });
-  await tools.get_system_status.run(); // warm up Python, so the first step starts at once
-  setTimeout(() => agent.stopTask(), 400);
+  await tools.get_system_status.run(); // find Python once, so the first step starts sooner
+  setTimeout(() => agent.stopTask(), 1400);
   const t0 = Date.now();
   const done = await agent.message("arrange the desktop icons and rename them");
   const ms = Date.now() - t0;
@@ -165,7 +165,7 @@ test("the stop hotkey stops a virtual_cursor batch between its steps", async () 
   assert.equal(done.actions[0].tool, "virtual_cursor");
   assert.equal(done.actions[0].result.stopped, true);
   assert.equal(done.actions[0].result.done, 1, "first step ran, second step did not");
-  assert.ok(ms < 3000, `stopped before the long second step (${ms}ms)`);
+  assert.ok(ms < 4500, `stopped before the long second step (${ms}ms)`);
 });
 
 test("history resumes a stopped task on continue", async () => {
@@ -251,6 +251,35 @@ test("an invalid Gemini key with no NVIDIA key says the Nemotron fallback is off
   const done = await agent.message("open notepad and write a story about a funny man");
   assert.match(done.text, /No NVIDIA_API_KEY is saved/);
   assert.match(done.text, /Change NVIDIA \(Nemotron\) API key/);
+  assert.match(done.text, /How to get the main NVIDIA Nemotron key/);
+  assert.match(done.text, /https:\/\/build\.nvidia\.com/);
+  assert.match(done.text, /Click Generate API Key/);
+});
+
+test("when both keys are rejected, the reply says to enter a new NVIDIA Nemotron key first", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.NVIDIA_API_KEY = "nvapi-test-key";
+  globalThis.fetch = async (url) => ({
+    ok: false,
+    status: 401,
+    headers: new Headers(),
+    text: async () => (String(url).includes("integrate.api.nvidia.com")
+      ? '{"error":{"code":401,"message":"Invalid API key."}}'
+      : '{"error":{"code":401,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}'),
+  });
+  const tools = createTools({ addMemory() {} });
+  for (const [name, tool] of Object.entries(tools)) tool.run = async () => ({ ok: true, launched: "notepad" });
+  try {
+    const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent" });
+    const done = await agent.message("open notepad and write a story about a funny man");
+    assert.match(done.text, /Gemini rejected the API key/);
+    assert.match(done.text, /Enter a new NVIDIA Nemotron key first/);
+    assert.match(done.text, /How to get the main NVIDIA Nemotron key/);
+  } finally {
+    delete process.env.NVIDIA_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+  }
 });
 
 test("a key saved to .env works without a restart", async () => {
@@ -344,6 +373,96 @@ test("a saved NVIDIA key works alone, without a Gemini key", async () => {
     assert.equal(done.text, "Hello from Nemotron.");
   } finally {
     delete process.env.NVIDIA_API_KEY;
+  }
+});
+
+test("Nemotron replies with thinking off by default", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.JARVIS_NEMOTRON_THINKING;
+  process.env.NVIDIA_API_KEY = "nvapi-test-key";
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return { ok: true, json: async () => ({ choices: [{ message: { content: "Fast answer." } }] }) };
+  };
+  try {
+    const agent = createAgent({ store: { memory: () => [] }, tools: createTools({ addMemory() {} }), config: {}, projectRoot: "/nonexistent" });
+    const done = await agent.message("tell me a fun fact about space");
+    assert.equal(done.text, "Fast answer.");
+    assert.deepEqual(bodies[0].chat_template_kwargs, { enable_thinking: false });
+  } finally {
+    delete process.env.NVIDIA_API_KEY;
+  }
+});
+
+test("Nemotron waits on HTTP 429 and retries the same request", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  delete process.env.GEMINI_API_KEY;
+  process.env.NVIDIA_API_KEY = "nvapi-test-key";
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    if (calls === 1) return { ok: false, status: 429, headers: new Headers({ "retry-after": "0.02" }), text: async () => '{"detail":"rate limit"}' };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: "Back fast." } }] }) };
+  };
+  try {
+    const agent = createAgent({ store: { memory: () => [] }, tools: createTools({ addMemory() {} }), config: {}, projectRoot: "/nonexistent" });
+    const done = await agent.message("tell me a fun fact about space");
+    assert.equal(done.text, "Back fast.");
+    assert.equal(calls, 2);
+  } finally {
+    delete process.env.NVIDIA_API_KEY;
+  }
+});
+
+test("Nemotron drops the thinking switch when the model rejects it", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  delete process.env.GEMINI_API_KEY;
+  process.env.NVIDIA_API_KEY = "nvapi-test-key";
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    if (bodies.length === 1) return { ok: false, status: 400, headers: new Headers(), text: async () => '{"error":{"message":"Unrecognized request argument: chat_template_kwargs"}}' };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: "No switch needed." } }] }) };
+  };
+  try {
+    const agent = createAgent({ store: { memory: () => [] }, tools: createTools({ addMemory() {} }), config: {}, projectRoot: "/nonexistent" });
+    const done = await agent.message("tell me a fun fact about space");
+    assert.equal(done.text, "No switch needed.");
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[1].chat_template_kwargs, undefined);
+  } finally {
+    delete process.env.NVIDIA_API_KEY;
+  }
+});
+
+test("Nemotron requests wait for a free slot inside the rate window", async () => {
+  delete process.env.JARVIS_GEMINI_OFFLINE;
+  delete process.env.GEMINI_API_KEY;
+  process.env.NVIDIA_API_KEY = "nvapi-test-key";
+  process.env.JARVIS_NEMOTRON_RPM = "1";
+  process.env.JARVIS_NEMOTRON_WINDOW_MS = "250";
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    if (calls === 1) return { ok: true, json: async () => ({ choices: [{ message: { tool_calls: [{ function: { name: "get_current_time", arguments: "{}" } }] } }] }) };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: "Done." } }] }) };
+  };
+  const tools = createTools({ addMemory() {} });
+  for (const tool of Object.values(tools)) tool.run = async () => ({ ok: true, time: "1:00" });
+  try {
+    const agent = createAgent({ store: { memory: () => [] }, tools, config: {}, projectRoot: "/nonexistent" });
+    const t0 = Date.now();
+    const done = await agent.message("tell me the time and a joke about it");
+    const ms = Date.now() - t0;
+    assert.equal(done.text, "Done.");
+    assert.equal(calls, 2);
+    assert.ok(ms >= 200, `second request waited for the free slot (${ms}ms)`);
+  } finally {
+    delete process.env.NVIDIA_API_KEY;
+    delete process.env.JARVIS_NEMOTRON_RPM;
+    delete process.env.JARVIS_NEMOTRON_WINDOW_MS;
   }
 });
 

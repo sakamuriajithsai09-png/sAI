@@ -8,7 +8,7 @@ The browser app cannot control Windows by itself. This folder adds a local agent
 - Acts on Windows through Python 3. All Windows actions run in `agent/win_actions.py` with the Python 3 standard library only. No extra Python packages are needed.
 - Opens a JARVIS console in an app window. The console has a chat box, voice command, read-aloud replies and a memory drawer.
 - Uses Google Gemini function calling to choose tools. Gemini understands and replies in English, Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, Urdu, and mixed-language messages.
-- Main model: NVIDIA Nemotron (`NVIDIA_API_KEY` in `.env`, endpoint `https://integrate.api.nvidia.com/v1/chat/completions`, default model `nvidia/nemotron-3.5-lightning-30b-a3b`). Set another model name with `JARVIS_NEMOTRON_MODEL`.
+- Main model: NVIDIA Nemotron (`NVIDIA_API_KEY` in `.env`, endpoint `https://integrate.api.nvidia.com/v1/chat/completions`, default model `nvidia/nemotron-3.5-lightning-30b-a3b`). Set another model name with `JARVIS_NEMOTRON_MODEL`. JARVIS turns Nemotron thinking off by default, so replies are fast. Set `JARVIS_NEMOTRON_THINKING=on` to turn thinking on. The free NVIDIA key allows up to 40 requests per minute. JARVIS keeps a one-minute window and waits in line for a free slot, so it can use all 40 requests without HTTP 429 errors. Set `JARVIS_NEMOTRON_RPM` to another number if NVIDIA changes the limit.
 - Fallback: Google Gemini (`GEMINI_API_KEY` in `.env`). When Nemotron fails (bad key, quota, service error), JARVIS sends the same request and tools to Gemini. If only `GEMINI_API_KEY` is saved, Gemini is used alone.
 - Without either key, a small local command parser still handles simple commands in English, Hindi, Telugu and Tamil (for example `नोटपैड खोलो`, `నోట్‌ప్యాడ్ తెరవండి`, `நோட்பேட் திற`).
 - Runs these tools on this PC. All permissions are granted, so every tool runs at once with no approval prompt:
@@ -78,8 +78,11 @@ A screenshot for JARVIS to look at is saved in `JARVIS Workspace/screenshots` as
 
 ## Speed
 
-- Clear PC commands skip the network. Open app, open folder, open website, time, system status, volume, media, screenshot, lock, remember, search files, list folder, write file and run Python are handled by the local command parser in about 0.2-0.5 s. Gemini is used for anything else and for normal conversation.
+- Clear PC commands skip the network. Open app, open folder, open website, time, system status, volume, media, screenshot, lock, remember, search files, list folder, write file and run Python are handled by the local command parser in about 0.2-0.5 s. AI models are used for anything else and for normal conversation.
+- Nemotron runs with thinking off (`chat_template_kwargs.enable_thinking: false`), so direct replies and tool calls start at once. If a model rejects the setting, JARVIS drops it and retries at once.
+- Nemotron requests share a one-minute window of 40 requests (the free NVIDIA key limit). JARVIS queues requests that arrive while the window is full, and waits for the time NVIDIA asks for when HTTP 429 occurs. Change the window size with `JARVIS_NEMOTRON_RPM` and turn thinking on with `JARVIS_NEMOTRON_THINKING=on`.
 - Gemini runs with low thinking (`thinkingLevel: "low"`), a small reply limit, and short recent history, so replies start faster. Change it with `"thinkingLevel": "minimal"` or `"off"` in `agent/data/agent.config.json`, or set `JARVIS_THINKING_LEVEL`. If a model rejects the setting, JARVIS drops it and retries at once.
+- Chat history stays in memory after the first read, and JARVIS writes it as compact JSON. Each message does not parse the history file again.
 - Each request logs its time in `agent/data/agent.log`, for example `[message] 320ms tools=get_current_time text=what time is it`.
 - Voice helpers check for new phrases and replies every 40 ms or less. The speaker stops within about 30 ms of a stop request.
 - Background voice and the local agent both accept several instructions at the same time. Two messages sent together run in parallel.
@@ -104,7 +107,7 @@ Data stays local in `jarvis/agent/data/` (history, memory, and a random pairing 
 The tray app is `agent/tray.py` (Python 3, standard library only; Pillow is optional for the icon). It starts the local agent hidden when the agent is not already running.
 
 - **Left-click** the tray icon, or press **`Ctrl+Alt+J`** in any app, to open or focus the JARVIS console. If no console window exists, it opens a new Edge app window.
-- Press **`Ctrl+Alt+V`** in any app to turn voice command on or off. If the console is open, it turns the console voice command on or off. If the console is **not** open, JARVIS starts **background voice command** with Windows speech recognition (`agent/voice_bg.ps1`, called by Python 3). No browser window opens. You can give the next task without opening JARVIS. Voice command stays on for later instructions until you press `Ctrl+Alt+V` again. JARVIS pauses listening while it answers, so it does not hear its own voice.
+- Press **`Ctrl+Alt+V`** in any app to turn voice command on or off. JARVIS starts **background voice command** with Windows speech recognition (`agent/voice_bg.ps1`, called by Python 3), with the console open or closed. It works offline and needs no browser voice service. No browser window opens. You can give the next task without opening JARVIS. Voice command stays on for later instructions until you press `Ctrl+Alt+V` again. JARVIS pauses listening while it answers, so it does not hear its own voice. If the console browser voice is on (from the mic button), the hotkey turns it off.
 - Press **`Ctrl+Alt+P`** in any app to pause the running task. JARVIS stops after the current step, also inside a long `virtual_cursor` batch, and answers `Stopped. Say continue to go on.` The stop is saved in history, so `continue` resumes the same task from the steps already done.
 - Background voice command needs a microphone, an installed Windows speech recognizer (English is on most PCs), and microphone access for desktop apps in Windows Settings. If it cannot start, JARVIS opens the console and uses browser voice command instead.
 - **Right-click** the tray icon for the menu:
@@ -136,7 +139,7 @@ The tray app is `agent/tray.py` (Python 3, standard library only; Pillow is opti
 ## Background voice command
 
 - Background voice command uses Windows speech recognition through PowerShell `System.Speech` (`agent/voice_bg.ps1`) and Python 3 in `agent/tray.py`. It needs no browser and no extra Python packages.
-- Turn it on with `Ctrl+Alt+V` when the JARVIS console window is closed. Speak one instruction. JARVIS runs the task at once, speaks the reply, and listens again automatically. Voice command stays on until you press `Ctrl+Alt+V` again.
+- Turn it on with `Ctrl+Alt+V` in any app, with the console open or closed. If the console is not open, it opens no window. Start with the wake word (for example "Jarvis, what time is it?"). JARVIS runs the task at once, speaks the reply, and listens again automatically. Voice command stays on until you press `Ctrl+Alt+V` again.
 - Queue: JARVIS keeps the microphone live while it works. Speak the next instruction at any time (start with the wake word). It waits in a queue of up to 5 commands and runs after the current task. The log shows `Background voice queued: ... (waiting: N)`.
 - Interrupt: while JARVIS speaks a reply, start a new instruction with the wake word. The reply stops at once and the new instruction runs. The log shows `Background voice: new instruction interrupted the reply`.
 - The Windows recognizer on most PCs is English (`en-US`). For Hindi, Telugu, Tamil and other voice input languages, open the console and use the mic button with the language list.

@@ -16,9 +16,9 @@ export class JsonStore {
     try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
   }
 
-  write(file, value) {
+  write(file, value, pretty = true) {
     const tmp = file + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), "utf8");
+    fs.writeFileSync(tmp, JSON.stringify(value, null, pretty ? 2 : 0), "utf8");
     fs.renameSync(tmp, file);
   }
 
@@ -56,11 +56,19 @@ export class JsonStore {
     return next.length !== list.length;
   }
 
-  history() { const h = this.read(this.historyFile, []); return Array.isArray(h) ? h : []; }
+  // History is kept in memory after the first read, so each message does not parse the file again.
+  history() {
+    if (!Array.isArray(this._history)) {
+      const h = this.read(this.historyFile, []);
+      this._history = Array.isArray(h) ? h : [];
+    }
+    return this._history.slice();
+  }
   addHistory(role, text, meta) {
     const list = this.history();
     list.push({ role, text, at: Date.now(), ...(meta ? { meta } : {}) });
-    this.write(this.historyFile, list.slice(-200));
+    this._history = list.slice(-200);
+    this.write(this.historyFile, this._history, false);
   }
-  clearHistory() { this.write(this.historyFile, []); }
+  clearHistory() { this._history = []; this.write(this.historyFile, []); }
 }

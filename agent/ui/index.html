@@ -198,7 +198,7 @@
   const transcript = $("#transcript"), input = $("#input"), orb = $("#orb"), caption = $("#caption");
   const aiChip = $("#aiChip"), drawer = $("#drawer"), mems = $("#mems");
   let busy = false, voiceOn = true, listening = false, recognition = null;
-  let continuousVoice = false, wantListen = false, restartTimer = null;
+  let continuousVoice = false, wantListen = false, restartTimer = null, voiceErrors = 0, voiceStartFails = 0;
 
   async function api(path, opts = {}) {
     const res = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "x-jarvis-token": TOKEN, ...(opts.headers || {}) } });
@@ -301,13 +301,23 @@
 
   // Voice command mode (Edge/Chrome). It stays on and listens again after each reply until the mic is clicked again.
   function clearRestart() { if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; } }
+  function voiceStartFailed() {
+    voiceStartFails++;
+    if (voiceStartFails >= 5) {
+      voiceStartFails = 0;
+      stopVoiceMode();
+      addMsg("system", "Voice command could not start the microphone in this browser. Press Ctrl+Alt+V to use Windows voice command, or type instead.");
+      return;
+    }
+    startListening(500);
+  }
   function startListening(delay = 0) {
     clearRestart();
     restartTimer = setTimeout(() => {
       restartTimer = null;
       if (!continuousVoice || !wantListen || busy || listening) return;
       if (window.speechSynthesis && window.speechSynthesis.speaking) { startListening(300); return; }
-      try { recognition.start(); } catch {}
+      try { recognition.start(); voiceStartFails = 0; } catch (e) { voiceStartFailed(); }
     }, delay);
   }
   function stopVoiceMode(announce = false) {
@@ -320,8 +330,8 @@
   function startVoiceMode(fromHotkey = false) {
     if (continuousVoice || !recognition) return;
     window.speechSynthesis && window.speechSynthesis.cancel();
-    continuousVoice = true; wantListen = true;
-    try { recognition.start(); } catch {}
+    continuousVoice = true; wantListen = true; voiceStartFails = 0; voiceErrors = 0;
+    try { recognition.start(); } catch (e) { voiceStartFailed(); return; }
     addMsg("system", fromHotkey
       ? "Voice command is on (hotkey). Speak a command, or several tasks with 'then'. Press the voice hotkey again to stop."
       : "Voice command is on. Speak a command, or several tasks with 'then'. Click the mic again to stop.");
@@ -348,14 +358,35 @@
       if (err === "not-allowed" || err === "service-not-allowed") {
         stopVoiceMode();
         addMsg("system", "Microphone access is blocked. Allow the microphone in the browser, then click the mic again.");
+        return;
       }
-      // Other errors (no-speech, aborted, network) restart through onend.
+      if (err === "audio-capture") {
+        stopVoiceMode();
+        addMsg("system", "No microphone was found. Connect a microphone, then click the mic again.");
+        return;
+      }
+      if (err === "language-not-supported") {
+        stopVoiceMode();
+        addMsg("system", "The browser does not support the selected voice language. Choose another language, then click the mic again.");
+        return;
+      }
+      if (err === "network") {
+        voiceErrors++;
+        if (voiceErrors >= 3) {
+          voiceErrors = 0;
+          stopVoiceMode();
+          addMsg("system", "Browser voice cannot reach the speech service. Check the internet. Press Ctrl+Alt+V to use Windows voice command instead.");
+          return;
+        }
+      }
+      // Other errors (no-speech, aborted) and a short network error restart through onend.
     };
     recognition.onresult = (ev) => {
       const results = ev.results;
       const last = results && results.length ? results[results.length - 1][0].transcript : "";
       const t = String(last || "").trim();
       if (!t) return;
+      voiceErrors = 0;
       // Keep voice command on. After this task and its reply, listen again for the next instruction.
       wantListen = true; clearRestart();
       try { recognition.stop(); } catch {}
@@ -379,7 +410,7 @@
       else if (v.seq !== voiceSeq) { voiceSeq = v.seq; if (v.on) startVoiceMode(true); else stopVoiceMode(true); }
     } catch {}
   }
-  setInterval(pollVoice, 700);
+  setInterval(pollVoice, 350);
   pollVoice();
 
   // Memory drawer

@@ -57,7 +57,7 @@ export function nemotronErrorInfo(status, bodyText) {
     return { code: "NEMOTRON_MODEL", auth: false, status, detail, short: "This Nemotron model is not available for this NVIDIA API key." };
   }
   if (status === 429) {
-    return { code: "NEMOTRON_BUSY", auth: false, status, detail, short: "Nemotron is busy now (HTTP 429, rate limit). Wait about a minute, then say continue." };
+    return { code: "NEMOTRON_BUSY", auth: false, status, detail, short: "Nemotron is busy now (HTTP 429, rate limit). The key allows 40 requests per minute. Wait a few seconds, then say continue." };
   }
   if (status === 400) {
     return { code: "NEMOTRON_BAD_REQUEST", auth: false, status, detail, short: `Nemotron refused the request (HTTP 400): ${detail || "bad request"}` };
@@ -200,7 +200,28 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     if (Number.isFinite(header) && header > 0) return Math.min(header * 1000, MAX_RETRY_WAIT_MS);
     const m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(text || "");
     if (m) return Math.min(Math.ceil(Number(m[1]) * 1000), MAX_RETRY_WAIT_MS);
+    const n = /"(?:retry_after|retry-after)"\s*:\s*"?(\d+(?:\.\d+)?)"?/i.exec(text || "");
+    if (n) return Math.min(Math.ceil(Number(n[1]) * 1000), MAX_RETRY_WAIT_MS);
     return 0;
+  }
+
+  // NVIDIA free keys allow up to 40 requests per minute. Keep a sliding one-minute window, so JARVIS
+  // can use all 40 requests and waits in line instead of tripping HTTP 429 by itself.
+  const NEMOTRON_RPM = Math.min(600, Math.max(1, Math.trunc(Number(process.env.JARVIS_NEMOTRON_RPM) || 40)));
+  const NEMOTRON_WINDOW_MS = Math.max(1000, Number(process.env.JARVIS_NEMOTRON_WINDOW_MS) || 60000);
+  const nemotronStamps = [];
+  let nemotronLock = Promise.resolve();
+  function takeNemotronSlot() {
+    const next = nemotronLock.then(async () => {
+      while (true) {
+        const now = Date.now();
+        while (nemotronStamps.length && now - nemotronStamps[0] >= NEMOTRON_WINDOW_MS) nemotronStamps.shift();
+        if (nemotronStamps.length < NEMOTRON_RPM) { nemotronStamps.push(now); return; }
+        await sleep(NEMOTRON_WINDOW_MS - (now - nemotronStamps[0]) + 25);
+      }
+    });
+    nemotronLock = next.catch(() => {});
+    return next;
   }
 
   async function callGemini(contents) {
@@ -320,12 +341,21 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
     }));
   }
 
+  // Nemotron 3.5 thinks before it answers unless thinking is off. Off gives the fastest reply.
+  // Set JARVIS_NEMOTRON_THINKING=on to turn thinking on.
+  const nemotronThinking = /^(1|on|true|yes)$/i.test(String(process.env.JARVIS_NEMOTRON_THINKING || "").trim());
+  const NEMOTRON_ATTEMPTS = 4;
+
   // Fallback provider: NVIDIA Nemotron. It takes the same contents and returns parts in the Gemini shape.
   async function callNemotron(contents) {
     const nemotronKey = loadNemotronKey(projectRoot);
     const body = { model: nemotronModel, messages: toOpenAiMessages(contents), temperature: 0.35, max_tokens: 2048, tools: toOpenAiTools(), tool_choice: "auto" };
+    if (!nemotronThinking) body.chat_template_kwargs = { enable_thinking: false };
+    let droppedThinking = false;
     let lastError = "";
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < NEMOTRON_ATTEMPTS; attempt++) {
+      // Wait for a free slot in the 40 requests per minute window before each HTTP call.
+      await takeNemotronSlot();
       const res = await fetch(NEMOTRON_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${nemotronKey}` },
@@ -337,11 +367,18 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
         const parts = openAiToGeminiParts(data);
         if (parts.length) return parts;
         lastError = "empty reply";
-        await sleep(500);
+        if (attempt < NEMOTRON_ATTEMPTS - 1) await sleep(300);
         continue;
       }
       const text = await res.text().catch(() => "");
       lastError = `Nemotron HTTP ${res.status}`;
+      // A model that does not take the thinking switch: drop it and retry at once.
+      if (res.status === 400 && body.chat_template_kwargs && !droppedThinking && /chat_template_kwargs|enable_thinking|unrecognized|unknown|extra/i.test(text)) {
+        droppedThinking = true;
+        delete body.chat_template_kwargs;
+        attempt--;
+        continue;
+      }
       const info = nemotronErrorInfo(res.status, text);
       console.log(`[nemotron] ${nemotronModel} HTTP ${res.status} ${info.code}: ${info.detail}`);
       if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
@@ -350,10 +387,13 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
         if (info.auth) err.auth = true;
         throw err;
       }
-      if (attempt < 2) await sleep((res.status === 429 || res.status === 503 ? waitMsFor(res, text) : 0) || 1500 * (attempt + 1));
+      if (attempt < NEMOTRON_ATTEMPTS - 1) {
+        const wait = (res.status === 429 || res.status === 503 ? waitMsFor(res, text) : 0) || Math.min(600 * 2 ** attempt, 4000);
+        await sleep(wait);
+      }
     }
     if (/HTTP 429/.test(lastError)) {
-      const err = new Error("Nemotron is busy now (HTTP 429, rate limit). Wait about a minute, then say continue.");
+      const err = new Error("Nemotron is busy now (HTTP 429). The key allows 40 requests per minute. Wait a few seconds, then say continue.");
       err.code = "NEMOTRON_BUSY";
       throw err;
     }
