@@ -128,7 +128,7 @@ export function geminiErrorInfo(status, bodyText) {
   const detail = message.replace(/\s+/g, " ").trim().slice(0, 300);
   const all = `${statusField} ${detail}`;
   if (/reported as leaked|API_KEY_LEAKED/i.test(all)) {
-    return { code: "GEMINI_AUTH", auth: true, status, detail, short: "Gemini blocked this API key because Google reported it as leaked. Create a new key at https://aistudio.google.com/apikey and enter it again." };
+    return { code: "GEMINI_AUTH", auth: true, status, detail, short: "Google reported the saved Gemini key as leaked, so Google blocks it. Create a new key at https://aistudio.google.com/apikey and enter it again." };
   }
   if (status === 401 || /API_KEY_INVALID|API_KEY_EXPIRED|API key not valid|API key expired/i.test(all)) {
     return { code: "GEMINI_AUTH", auth: true, status, detail, short: `Gemini rejected the API key: it is not valid or it has expired.${detail ? ` Google said: ${detail.slice(0, 180)}` : ""}` };
@@ -699,23 +699,37 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
         // Say which key failed or is missing, and give the steps to get the main NVIDIA Nemotron key.
         const hasGemini = !!loadGeminiKey(projectRoot);
         const hasNemotron = !!loadNemotronKey(projectRoot);
+        const leaked = /leaked/i.test(e.message || "");
+        const nemotronRejected = e.code === "NEMOTRON_AUTH" || /NVIDIA rejected|NVIDIA denied/.test(e.message || "");
         const nemotronDirections = `How to get the main NVIDIA Nemotron key: 1. Open https://build.nvidia.com in a browser. 2. Sign in, or create a free NVIDIA account. 3. Open a Nemotron model, for example ${nemotronModel}. 4. Click Generate API Key and copy the key. 5. Right-click the JARVIS tray icon, click "Change NVIDIA (Nemotron) API key...", paste the key and click Check and save.`;
-        const lead = hasNemotron && !hasGemini
-          ? "The NVIDIA Nemotron key was rejected."
-          : !hasNemotron
-            ? "The Gemini key is missing or not valid."
-            : "One or both API keys were rejected.";
-        const missing = hasNemotron && !hasGemini
-          ? " No GEMINI_API_KEY is saved, so the Gemini fallback is off. Gemini is optional. Add it from the tray menu: Change Gemini API key..."
-          : !hasNemotron
-            ? ` No NVIDIA_API_KEY is saved. JARVIS needs the free NVIDIA Nemotron key as the main model. ${nemotronDirections}`
-            : ` Enter a new NVIDIA Nemotron key first from the tray menu: Change NVIDIA (Nemotron) API key... ${nemotronDirections}`;
+        let lead;
+        let missing;
+        let detail = `Error: ${e.message}`;
+        if (!hasNemotron) {
+          // Gemini is only the optional model. A blocked Gemini key is not a fault of the main model.
+          lead = leaked
+            ? "Google reported the saved Gemini key as leaked, so Google blocks it. JARVIS cannot use that Gemini key."
+            : "The Gemini key is missing or not valid.";
+          missing = ` No NVIDIA_API_KEY is saved. JARVIS uses the free NVIDIA Nemotron key as the main model. Gemini is optional. ${nemotronDirections}`;
+          if (leaked) detail = "";
+        } else if (!hasGemini) {
+          lead = "The NVIDIA Nemotron key was rejected.";
+          missing = " No GEMINI_API_KEY is saved, so the Gemini fallback is off. Gemini is optional. Add it from the tray menu: Change Gemini API key...";
+        } else if (leaked) {
+          lead = nemotronRejected ? "The NVIDIA Nemotron key was rejected." : "Nemotron did not answer.";
+          missing = ` The saved Gemini fallback key is blocked because Google reported it as leaked. Enter a new NVIDIA Nemotron key first from the tray menu: Change NVIDIA (Nemotron) API key... ${nemotronDirections}`;
+          detail = nemotronRejected ? `Error: ${String(e.message).split(" Gemini fallback also failed:")[0]}` : "";
+        } else {
+          lead = "One or both API keys were rejected.";
+          missing = ` Enter a new NVIDIA Nemotron key first from the tray menu: Change NVIDIA (Nemotron) API key... ${nemotronDirections}`;
+        }
+        const errPart = detail ? ` ${detail}` : "";
         const fb = await offlineTurn(clean, opts);
         if (fb.actions.length) {
-          return { ...fb, text: `${fb.text}\n\nNote: ${lead}${missing} So I used local command mode. Error: ${e.message}` };
+          return { ...fb, text: `${fb.text}\n\nNote: ${lead}${missing}${errPart} So I used local command mode.` };
         }
         const envFile = path.join(projectRoot, ".env");
-        return { ok: true, text: `${lead}${missing} Error: ${e.message} You can also put a valid NVIDIA_API_KEY or GEMINI_API_KEY in ${envFile} and restart JARVIS. Simple local commands still work.`, actions: [] };
+        return { ok: true, text: `${lead}${missing}${errPart} You can also put a valid NVIDIA_API_KEY in ${envFile} and restart JARVIS. Simple local commands still work.`, actions: [] };
       }
       return failureReply(e);
     }
