@@ -293,7 +293,10 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
   // Gemini contents in the OpenAI chat format for Nemotron. Tool call ids are made here, because Gemini has none.
   let callSeq = 0;
   function toOpenAiMessages(contents) {
-    const messages = [{ role: "system", content: systemInstruction() }];
+    // Nemotron on build.nvidia.com does not take images (HTTP 400: multimodal processing is not enabled).
+    // Send only text, and tell the model how to work from the screenshot details and UI Automation.
+    const noImageNote = "\n- Screen images: this model cannot see images. A screenshot is saved to a file, but you get only its text data (screen size, cursor, active window, open windows). To find and use controls, call find_ui, then virtual_cursor click_text, type_in, click_ref, invoke_ref or type_in_ref by name. Do not ask the user to describe the screen.";
+    const messages = [{ role: "system", content: systemInstruction() + noImageNote }];
     let pendingIds = [];
     for (const turn of contents) {
       const parts = Array.isArray(turn.parts) ? turn.parts : [];
@@ -317,18 +320,18 @@ export function createAgent({ store, tools, config, projectRoot, control }) {
       if (responses.length) {
         for (const r of responses) {
           const id = pendingIds.shift() || `call_${r.functionResponse.name}`;
-          messages.push({ role: "tool", tool_call_id: id, content: JSON.stringify(r.functionResponse.response ?? {}) });
+          const response = r.functionResponse.response ?? {};
+          let content = JSON.stringify(response);
+          if (response && typeof response === "object" && response.imagePath) {
+            content += `\n[Screenshot saved to ${response.imagePath}, but this model cannot view images. Use the screen, cursor, activeWindow and windows fields above, or call find_ui to list controls by name.]`;
+          }
+          messages.push({ role: "tool", tool_call_id: id, content });
         }
         if (texts) messages.push({ role: "user", content: texts });
         continue;
       }
-      if (images.length) {
-        const content = [];
-        if (texts) content.push({ type: "text", text: texts });
-        for (const img of images) content.push({ type: "image_url", image_url: { url: `data:${img.inlineData.mimeType || "image/png"};base64,${img.inlineData.data}` } });
-        messages.push({ role: "user", content });
-        continue;
-      }
+      // Images are left out on purpose; the tool result already carries the screenshot path and window data.
+      if (images.length && !texts) continue;
       if (texts) messages.push({ role: "user", content: texts });
     }
     return messages;
