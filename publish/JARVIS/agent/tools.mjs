@@ -481,6 +481,41 @@ export function createTools(store, control) {
       },
     },
 
+    install_quiz_extension: {
+      description: "Copy the bundled Chrome quiz extension (Concept Check Auto Solver) to JARVIS Workspace/quiz-ext and open that folder in File Explorer. Use it when the user asks to install, set up or add the quiz extension. After it runs, tell the user to open chrome://extensions in Chrome, turn on Developer mode, click Load unpacked and pick the folder it gives.",
+      parameters: { type: "OBJECT", properties: {} },
+      approval: "never",
+      label: "Install the quiz extension",
+      async run() {
+        const src = path.join(HERE, "..", "quiz-ext");
+        const dest = path.join(workspaceRoot(HOME), "quiz-ext");
+        if (!fs.existsSync(path.join(src, "manifest.json"))) {
+          return { ok: false, error: "The quiz extension files are missing from the JARVIS folder. Install the new JARVIS package first." };
+        }
+        fs.mkdirSync(dest, { recursive: true });
+        let files = 0;
+        for (const name of fs.readdirSync(src)) {
+          const from = path.join(src, name);
+          try { if (!fs.statSync(from).isFile()) continue; } catch { continue; }
+          fs.copyFileSync(from, path.join(dest, name));
+          files++;
+        }
+        const res = await runPython("open_folder", { path: dest }, 10000);
+        return {
+          ok: true,
+          path: dest,
+          files,
+          opened: !!res.ok,
+          steps: [
+            "Open chrome://extensions in Google Chrome.",
+            "Turn on Developer mode.",
+            "Click Load unpacked and pick this folder: " + dest,
+            "Open the quiz page, refresh it with F5, click the extension icon and click Start.",
+          ],
+        };
+      },
+    },
+
     remember: {
       description: "Save a fact or preference to local JARVIS memory so it is available in later conversations.",
       parameters: { type: "OBJECT", properties: { fact: { type: "STRING" }, category: { type: "STRING", description: "Preference | Fact | Instruction | Other" } }, required: ["fact"] },

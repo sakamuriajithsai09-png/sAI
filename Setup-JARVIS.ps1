@@ -36,7 +36,15 @@ $files = @(
     'agent\ui_find.ps1',
     'agent\voice_bg.ps1',
     'agent\win_actions.py',
-    'agent\ui\index.html'
+    'agent\ui\index.html',
+    'quiz-ext\manifest.json',
+    'quiz-ext\background.js',
+    'quiz-ext\content.js',
+    'quiz-ext\chatgpt.js',
+    'quiz-ext\inject.js',
+    'quiz-ext\popup.html',
+    'quiz-ext\popup.js',
+    'quiz-ext\README.txt'
 )
 
 $missing = @()
@@ -97,6 +105,12 @@ $readme = @(
     ""
     "To add or change them later, right-click the JARVIS tray icon and click 'Change NVIDIA (Nemotron) API key' or 'Change Gemini API key'."
     "Without a key, simple local commands still work."
+    ""
+    "Quiz extension (Chrome): ask JARVIS 'install the quiz extension', or open quiz-ext in this folder."
+    "  1. Open chrome://extensions in Google Chrome."
+    "  2. Turn on Developer mode."
+    "  3. Click Load unpacked and pick the quiz-ext folder (in JARVIS Workspace after asking JARVIS)."
+    "  4. Open the quiz page, refresh it with F5, click the extension icon and click Start."
     ""
     "See WINDOWS-AGENT.md for all features and settings."
 )

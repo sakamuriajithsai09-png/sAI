@@ -175,6 +175,19 @@ The tray app is `agent/tray.py` (Python 3, standard library only; Pillow is opti
 
 The Automation page checks `http://127.0.0.1:8765/api/health` and links to the console. If your web app runs on another origin, add it to `allowedOrigins` in `jarvis/agent/agent.config.json`. Cross-origin calls also need the token from that file in the `x-jarvis-token` header.
 
+## Quiz extension (Chrome)
+
+JARVIS includes the Chrome extension **Concept Check Auto Solver** in `quiz-ext/`. It reads RateEd concept check questions, asks ChatGPT for the answers in a tab, selects the answers, submits, clicks `RETRY` on a low score and goes to the next topic.
+
+1. In the JARVIS console, type `install the quiz extension` (or call the `install_quiz_extension` tool). JARVIS copies `quiz-ext/` to `JARVIS Workspace\quiz-ext` and opens that folder in File Explorer. You can also use the `quiz-ext` folder inside the JARVIS package.
+2. Open `chrome://extensions` in Google Chrome.
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and pick the `quiz-ext` folder.
+5. Open the quiz page and press F5. Sign in to ChatGPT in Chrome first (chatgpt.com).
+6. Click the extension icon and click **Start**. The status box shows `v9 start`.
+
+Popup settings: `ChatGPT tab chupinchu (foreground)` shows the ChatGPT tab (turn it off for background mode). `Tirigi vachaka fullscreen cheyyi` sets the quiz tab to fullscreen again after it returns. For fullscreen the extension uses the `debugger` permission, so Chrome can show a short "started debugging" bar. To debug, click the extension icon, click **Copy report (debug)** and paste it in chat.
+
 ## Publish it (share with other PCs)
 
 Run this in the `jarvis` folder:

@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+ body{font-family:Arial,sans-serif;width:260px;padding:12px}
+ button{width:100%;padding:10px;margin-bottom:8px;border:0;border-radius:6px;font-weight:bold;cursor:pointer}
+ #start{background:#f59e0b;color:#fff} #stop{background:#e5e7eb} #report{background:#dbeafe}
+ label{display:block;font-size:13px;margin:6px 0}
+ small{color:#555;display:block;margin-top:6px}
+</style></head>
+<body>
+ <button id="start">▶ Start</button>
+ <button id="stop">■ Stop</button>
+ <label><input type="checkbox" id="visible"> ChatGPT tab chupinchu (foreground)</label>
+ <label><input type="checkbox" id="fs"> Tirigi vachaka fullscreen cheyyi</label>
+ <button id="report">📋 Copy report (debug)</button>
+ <small id="msg">Topic list unna page lo Start nokkandi. ChatGPT lo login ayi undali.</small>
+ <script src="popup.js"></script>
+</body></html>
